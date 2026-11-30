@@ -145,7 +145,7 @@ additionally enforces checked integers and a work budget.
 **† marks a thermally throttled batch**, from before/after core or package
 throttle counters. Those wall times describe that session, with reduced
 confidence in comparisons. No batches are silently replaced. CPU affinity
-penalizes runtimes with parallel JIT/GC work, including JVM, Julia, Deno and Bun.
+penalizes runtimes with parallel JIT/GC work, including JVM, Julia and Bun.
 The ± values show observed spread, not a confidence interval or proof of a rank.
 There is no aggregate score.
 

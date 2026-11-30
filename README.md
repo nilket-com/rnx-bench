@@ -5,42 +5,45 @@ rerunnable harnesses, output checks and retained results.
 
 ## Current cross-runtime matrix
 
-Measured on Strix (Intel Core i9-14900K) on November 19, 2026, using published rnx `6e96db98`. Values are **milliseconds from source to exit, median of 12 samples**, with all processes pinned to CPU 4. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. A dash marks an unmeasured cell.
+Measured on Strix (Intel Core i9-14900K) on November 30, 2026, using published rnx `c962006f`. Values are **milliseconds from source to exit, median of 12 shuffled samples**, with all processes pinned to CPU 4 and zero thermal throttles. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. Deno is deprecated and omitted; a dash marks an unmeasured cell.
 
 | Runtime | Print 42 | 10k JSON | Fib | Loops | Numeric calls | AWFY Sieve | AWFY Permute |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 4.51 | 18.36 | 13.30 | 5.50 | 5.73 | 7.11 | 22.35 |
-| rnx native off | 4.62 | 18.24 | 21.19 | 8.63 | 11.39 | 13.77 | 41.83 |
-| rnx legacy | 4.45 | 13.90 | 31.81 | 19.90 | 25.37 | 33.99 | 71.85 |
-| Haskell (runghc) | 67.58 | — | 194.78 | 149.61 | 183.74 | 196.56 | 282.02 |
-| Haskell (GHC -O2, build + run) | 242.66 | — | 283.56 | 284.28 | 283.80 | 303.56 | 322.96 |
-| LuaJIT | 1.69 | 14.47 | 2.29 | 2.66 | 2.67 | 2.26 | 2.95 |
-| Lua 5.4 | 1.56 | 29.46 | 6.14 | 2.51 | 4.30 | 3.85 | 11.50 |
-| Bun | 2.85 | 4.40 | 5.89 | 4.37 | 6.89 | 4.97 | 8.68 |
-| Node | 11.31 | 14.42 | 12.59 | 13.17 | 12.94 | 14.27 | 15.74 |
-| Deno | 41.50 | 83.41 | 44.15 | 44.21 | 42.99 | 44.09 | 46.29 |
-| Python | 7.33 | 22.65 | 14.51 | 11.13 | 12.62 | 11.03 | 16.68 |
-| Perl | 2.00 | 48.68 | — | — | — | — | — |
-| Kotlin | 2,773.37 | 3,135.97 | — | — | — | — | — |
-| Scala | 2,216.93 | 2,846.94 | — | — | — | — | — |
+| rnx | 5.24 | 19.82 | 14.26 | 6.82 | 7.00 | 8.39 | 22.46 |
+| rnx native off | 5.30 | 19.80 | 21.94 | 9.59 | 12.55 | 14.85 | 39.77 |
+| rnx legacy | 4.54 | 13.83 | 31.94 | 19.75 | 25.09 | 33.59 | 71.14 |
+| LuaJIT | 1.69 | 14.09 | 2.27 | 2.76 | 2.78 | 2.38 | 4.66 |
+| Lua 5.4 | 1.66 | 29.47 | 6.22 | 2.67 | 4.27 | 3.91 | 11.52 |
+| Bun | 3.20 | 4.78 | 6.46 | 4.77 | 6.84 | 5.15 | 5.97 |
+| Node | 12.44 | 15.49 | 13.93 | 14.54 | 14.43 | 15.44 | 16.71 |
+| Python | 7.66 | 22.80 | 14.71 | 11.43 | 12.71 | 11.48 | 15.09 |
+| Julia | 103.93 | 280.41 | 121.87 | 122.02 | 123.88 | 127.38 | 131.83 |
+| Perl | 2.04 | 48.78 | 29.29 | 6.22 | 14.15 | 9.92 | 19.52 |
+| Haskell (runghc) | 68.66 | — | 196.17 | 151.14 | 185.27 | 198.23 | 283.23 |
+| Haskell (GHC -O2, build + run) | 244.08 | — | 284.73 | 284.45 | 285.84 | 305.45 | 324.22 |
+| Kotlin | 2,768.30 | 3,122.48 | 3,563.43 | 3,531.19 | 3,562.49 | 3,569.45 | 3,572.06 |
+| Scala | 2,221.95 | 2,843.47 | 3,032.87 | 3,026.66 | 3,026.43 | 3,031.09 | 3,021.00 |
 
-| Runtime | List i64 | List bool | Shared rows | 1M i64 | 1M bool |
-|---|---:|---:|---:|---:|---:|
-| rnx | 8.14 | 8.11 | 4.74 | 31.80 | 31.99 |
-| rnx native off | 30.67 | 39.26 | 4.67 | 167.81 | 222.90 |
-| rnx legacy | 111.79 | 127.27 | 4.66 | 674.25 | 766.53 |
-| Haskell (runghc) | 556.27 | 579.75 | — | 2,976.75 | 3,101.11 |
-| Haskell (GHC -O2, build + run) | 327.58 | 322.84 | — | 334.17 | 330.34 |
-| LuaJIT | 3.10 | 9.55 | 1.76 | 8.32 | 34.42 |
-| Lua 5.4 | 17.27 | 17.81 | 1.70 | 98.56 | 101.05 |
-| Bun | 9.23 | 9.52 | — | 31.09 | 34.40 |
-| Node | 20.42 | 20.50 | — | 53.23 | 56.11 |
-| Deno | 52.66 | 54.47 | — | 134.10 | 87.10 |
-| Python | 22.65 | 21.80 | — | 103.96 | 100.05 |
+| Runtime | List i64 | List bool | 1M i64 | 1M bool |
+|---|---:|---:|---:|---:|
+| rnx | 9.56 | 9.29 | 32.57 | 32.78 |
+| rnx native off | 32.13 | 40.76 | 171.10 | 225.81 |
+| rnx legacy | 105.90 | 124.96 | 636.92 | 755.33 |
+| LuaJIT | 3.04 | 9.57 | 8.59 | 41.82 |
+| Lua 5.4 | 17.36 | 17.86 | 98.06 | 101.20 |
+| Bun | 10.74 | 10.35 | 31.59 | 34.00 |
+| Node | 20.90 | 20.77 | 55.55 | 58.04 |
+| Python | 23.19 | 22.24 | 104.57 | 100.71 |
+| Julia | 149.59 | 147.11 | 149.73 | 146.56 |
+| Perl | 20.83 | 20.86 | 126.08 | 121.31 |
+| Haskell (runghc) | 556.97 | 581.41 | 2,965.59 | 3,100.35 |
+| Haskell (GHC -O2, build + run) | 328.87 | 323.62 | 334.99 | 330.69 |
+| Kotlin | 3,610.67 | 3,588.43 | 3,608.68 | 3,589.94 |
+| Scala | 3,060.95 | 3,048.53 | 3,075.23 | 3,047.15 |
 
-Each sample starts with a source file and ends when the program exits. On AWFY Sieve, rnx took **7.11 ms**, Haskell via runghc **196.56 ms**, and a fresh optimized GHC build plus execution **303.56 ms**. [Full source-to-completion report and compiler timings](results/source-to-completion-2026-11-19.md)
+Each sample starts with a source file and ends when the program exits (`rnx` uses its pre-installed engine image in `XDG_CACHE_HOME`, matching how the other runtimes live installed on disk). On AWFY Sieve, rnx took **8.39 ms**, Perl **9.92 ms**, Python **11.48 ms**, Node **15.44 ms**, Julia **127.38 ms**, Haskell via runghc **198.23 ms**, and a fresh optimized GHC build plus execution **305.45 ms**. On 1M bool append, rnx led the entire field at **32.78 ms** (ahead of Bun at 34.00 ms and LuaJIT at 41.82 ms). [Full November 30 Strix report](results/source-to-completion-2026-11-30.md)
 
-The [earlier Strix table](results/language-comparison-2026-11-19.md) shows GHC executable launch after compilation. The [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) also covers Ruby, Julia, R and alternate encoders on a different host.
+Previous snapshots: [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233

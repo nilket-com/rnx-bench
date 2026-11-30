@@ -73,7 +73,7 @@ def main():
 			assert subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip() == revision
 			# Cargo creates an untracked .cargo-ok in its Git checkout.
 			assert not subprocess.check_output(['git', '-C', str(path), 'status', '--porcelain', '--untracked-files=no'], text=True).strip()
-		env = dict(os.environ, PATH=os.path.expanduser('~/.cargo/bin:~/.bun/bin:~/.deno/bin:~/.juliaup/bin:~/.local/bin').replace(':~', ':' + str(Path.home())) + ':' + os.environ['PATH'],
+		env = dict(os.environ, PATH=os.path.expanduser('~/.cargo/bin:~/.bun/bin:~/.juliaup/bin:~/.local/bin').replace(':~', ':' + str(Path.home())) + ':' + os.environ['PATH'],
 				   R_LIBS_USER=str(Path.home() / 'R/library'), RNX_CONFIG='', NO_COLOR='1', JULIAUP_NO_SELFUPDATE='1')
 		env.pop('PERF_BUILDID_DIR', None)
 		def exe(name):
@@ -95,10 +95,9 @@ def main():
 		row('Bun', [exe('bun'), '-e', 'console.log(42)'], [exe('bun'), str(scripts/'json.js')], ('javascript', [exe('bun')]), [exe('bun'), '--version'])
 		for name, path in [('Node official', str(node)), ('Node distro', '/usr/bin/node')]:
 			row(name, [path, '-e', 'console.log(42)'], [path, str(scripts/'json.js')], ('javascript', [path]), [path, '--version'])
-		row('Deno', [exe('deno'), 'eval', 'console.log(42)'], [exe('deno'), 'run', str(scripts/'json.js')], ('javascript', [exe('deno'), 'run']), [exe('deno'), '--version'])
 		row('Python', [exe('python3'), '-c', 'print(42)'], [exe('python3'), '-B', str(scripts/'bench_json.py')], ('python', [exe('python3'), '-B']), [exe('python3'), '--version'])
 		for module, script in [('PP', 'json.pl'), ('XS', 'json_xs.pl')]:
-			row('Perl JSON::'+module, [exe('perl'), '-e', 'print "42\\n"'], [exe('perl'), str(scripts/script)], version=[exe('perl'), '-MJSON::'+module, '-e', f'print "$^V JSON::{module}=$JSON::{module}::VERSION\\n"'])
+			row('Perl JSON::'+module, [exe('perl'), '-e', 'print "42\\n"'], [exe('perl'), str(scripts/script)], ('perl', [exe('perl')]), [exe('perl'), '-MJSON::'+module, '-e', f'print "$^V JSON::{module}=$JSON::{module}::VERSION\\n"'])
 		row('Ruby', [exe('ruby'), '-e', 'puts 42'], [exe('ruby'), str(scripts/'json.rb')], version=[exe('ruby'), '--version'])
 		for name, command in [('LuaJIT', exe('luajit')), ('Lua 5.4', exe('lua54'))]:
 			for encoder, script in [('cjson', 'json_cjson.lua'), ('json.lua', 'json_pure.lua')]:
@@ -107,7 +106,7 @@ def main():
 		row('Scala jar', [java, '-jar', str(scripts/'jvm/bare-scala.jar')], [java, '-jar', str(scripts/'jvm/json-scala.jar')], version=[java, '-version'])
 		julia = str(args.julia.resolve())
 		assert Path(julia).name == 'julia' and 'julialauncher' not in julia
-		row('Julia', [julia, '--startup-file=no', '-e', 'println(42)'], [julia, '--startup-file=no', str(scripts/'json.jl')], version=[julia, '--version'])
+		row('Julia', [julia, '--startup-file=no', '-e', 'println(42)'], [julia, '--startup-file=no', str(scripts/'json.jl')], ('julia', [julia, '--startup-file=no']), [julia, '--version'])
 		row('R', [exe('Rscript'), '-e', 'cat("42\\n")'], [exe('Rscript'), str(scripts/'json.R')], version=[exe('Rscript'), '--version'])
 		kernels = source / 'tools/routing-bench/kernels'
 		inputs = {}
@@ -132,7 +131,7 @@ def main():
 			lu = out/(name+'.lua')
 			lu.write_text(lua + f'\nlocal checksum=0 for i=0,{rounds-1} do checksum=(checksum+kernel(i%97+1))%1000000007 end io.write(string.format("%.0f\\n",checksum))\n')
 			paths = {'rune': rn, 'lua': lu}
-			for language, suffix in [('python', 'py'), ('javascript', 'js')]:
+			for language, suffix in [('python', 'py'), ('javascript', 'js'), ('julia', 'jl'), ('perl', 'pl')]:
 				content = port(name, language, rounds)
 				if content is not None:
 					p=out/(name+'.'+suffix)
