@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Render the SIMD crumble README graphic from a dated report's markdown tables.
 
-    python3 render_graphic.py REPORT.md OUT.png [PREVIOUS_REPORT.md]
+	python3 render_graphic.py REPORT.md OUT.png [PREVIOUS_REPORT.md]
 
-With a previous report, the middle tile shows how far rnx's AXPY moved since that commit.
+With a previous report, the middle tile shows rnx's largest speedup since that commit,
+over the primitive kernels at 1M elements and the fused pipeline at 10M rows.
 
 The image draws only figures read from the report; nothing is typed in by hand.
 """
@@ -33,7 +34,7 @@ MONO = "DejaVu Sans Mono"
 KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
 PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 # Routes at the report's commit, from its native-entry witness (see the report's Provenance).
-ROUTES = "rnx runs sum, dot, count, filtered and axpy (up to its 8 MiB staging cap) as native code; fused and cumsum run in the interpreter."
+ROUTES = "rnx runs sum, dot, count, filtered, axpy (up to 8 MiB) and the fused pipeline natively; primitive fused and cumsum are interpreted."
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",
@@ -46,7 +47,7 @@ PIPELINE_ROWS = {
 	"pandas": "pandas",
 	"numpy": "numpy",
 	"python": "Python",
-	"rnx fused": "rnx fused (interpreted)",
+	"rnx fused": "rnx fused (native)",
 	"rnx crumb1024": "rnx crumbs (legacy engine)",
 }
 
@@ -88,6 +89,13 @@ def primitive(md: str) -> dict[str, list[float]]:
 	return {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
 
 
+def pipeline_at(md: str) -> dict[str, float]:
+	"""The 10M-row, 50%-kept pipeline column, by row name."""
+	pipe = table_after(md, "## Pipeline group · rnx `" + commit_of(md) + "`")
+	col = next(i for i, h in enumerate(pipe[0]) if h.startswith("10,000,000 rows, about 50%")) - 1
+	return {r[0]: number(r[1:][col]) for r in pipe[1:] if r[1:][col][:1].isdigit()}
+
+
 def commit_of(md: str) -> str:
 	return re.search(r"`([0-9a-f]{8})`", md.splitlines()[0]).group(1)
 
@@ -100,11 +108,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	host = re.search(r"Host (\w+), CPU (\d+)", md)
 	values = primitive(md)
 
-	pipe = table_after(md, "## Pipeline group · rnx `" + commit + "`")
-	pheader = pipe[0]
-	col = next(i for i, h in enumerate(pheader) if h.startswith("10,000,000 rows, about 50%")) - 1
-	prow = {r[0]: r[1:] for r in pipe[1:]}
-	pipeline = sorted(((PIPELINE_ROWS[k], number(prow[k][col]), k.startswith("rnx")) for k in PIPELINE_ROWS), key=lambda t: t[1])
+	prow = pipeline_at(md)
+	pipeline = sorted(((PIPELINE_ROWS[k], prow[k], k.startswith("rnx")) for k in PIPELINE_ROWS), key=lambda t: t[1])
 
 	W, H = 1040, 1640
 	fig = Figure(figsize=(W / 100, H / 100), dpi=200, facecolor=SURFACE)
@@ -142,9 +147,13 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	npaxpy = values["numpy"][KERNELS.index("axpy")]
 	crumb = dict((k, v) for k, v, _ in pipeline)
 	if previous:
+		# The largest rnx speedup since the previous report: a primitive kernel or the fused pipeline.
 		pmd = previous.read_text()
-		before = primitive(pmd)["rnx"][KERNELS.index("axpy")]
-		middle = (f"{before / axpy:.0f}× faster", f"rnx AXPY since {commit_of(pmd)}", f"{fmt(before)} → {fmt(axpy)} ns  ·  {axpy / npaxpy:.1f}× numpy  ·  1M")
+		old = primitive(pmd)["rnx"]
+		moves = [(old[i] / values["rnx"][i], f"rnx {k.upper() if k == 'axpy' else k}", old[i], values["rnx"][i], values["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
+		moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
+		gain, what, before, after, numpy_v, unit = max(moves)
+		middle = (f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
 	else:
 		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
 	tiles = [
