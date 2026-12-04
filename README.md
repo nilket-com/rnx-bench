@@ -3,7 +3,7 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
-![SIMD crumble on strix, rnx a02a15e6, one CPU. At 1M elements native rnx reductions take 0.71 to 1.28 ns per element, and the dot product is 3.0 times scalar C; rnx AXPY still runs interpreted at 57.6 ns, 118 times numpy. In the filter, expression and sum pipeline at 10M rows with about half the rows kept, C with 1,024-row crumbs takes 1.52 ns per row, polars streaming 1.65, DuckDB 2.47, numpy 9.61, and rnx 76.5 interpreted. Full tables are in the linked report.](results/simd-crumble-2026-12-04.png)
+![SIMD crumble on strix, rnx 14de248f, one CPU. At 1M elements native rnx reductions take 0.71 to 1.28 ns per element, and the dot product is 3.0 times scalar C. rnx AXPY now runs natively at 2.36 ns, 24 times faster than at a02a15e6 and 5.3 times numpy. The fastest contender in each kernel is marked: numpy for dot, pyarrow for count, polars for sum, and SIMD C for the rest. In the filter, expression and sum pipeline at 10M rows with about half the rows kept, C with 1,024-row crumbs takes 1.52 ns per row, polars streaming 1.66, DuckDB 2.44, numpy 9.57, and rnx 76.3 interpreted. Full tables are in the linked report.](results/simd-crumble-2026-12-04-14de248f.png)
 
 ## Current cross-runtime matrix
 
@@ -51,16 +51,16 @@ Previous snapshots: [November 19 source-to-completion report](results/source-to-
 
 Vector work across rnx, the Python data stack, DuckDB and C, measured apart from the matrix above (rnx ADR 0401). A crumb is the small, cache-resident batch of rows that moves through an arithmetic pipeline; the crumbler is the part of an engine that drives each primitive over one crumb at a time. It is a progress table: the same kernels at each published rnx commit, losing cells included.
 
-ns per element at 1M elements on strix, rnx `a02a15e6`, one CPU:
+ns per element at 1M elements on strix, rnx `14de248f`, one CPU:
 
 | | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 0.713 | 1.09 | 1.28 | 1.00 | 57.6 | 70.0 | 43.0 |
-| numpy | 0.137 | 0.154 | 0.0236 | 1.84 | 0.490 | 0.749 | 1.54 |
-| polars | 0.0879 | 0.402 | 0.000559 | 0.369 | 0.630 | 0.712 | 2.28 |
-| C SIMD-enabled | 0.102 | 0.197 | 0.176 | 0.108 | 0.242 | 0.324 | 0.361 |
+| rnx | 0.713 | 1.09 | 1.28 | 1.00 | 2.36 | 68.3 | 51.0 |
+| numpy | 0.136 | 0.155 | 0.0231 | 1.82 | 0.447 | 0.769 | 1.55 |
+| polars | 0.0857 | 0.391 | 0.0147 | 0.361 | 0.620 | 0.729 | 2.27 |
+| C SIMD-enabled | 0.101 | 0.186 | 0.176 | 0.109 | 0.242 | 0.325 | 0.360 |
 
-rnx runs the four reductions natively; its array-writing loops are interpreted. In the pipeline group (filter, expression, sum), the SIMD-enabled C build at 10M rows and about 50% selected took 1.52 ns per row with 1,024-row crumbs, 2.71 with a fused loop and 2.72 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-04.md) · [harness](scripts/simd_crumble/)
+rnx runs the four reductions and, since ADR 0403, the AXPY update natively (57.6 ns per element at `a02a15e6`); `fused` and `cumsum` are still interpreted. In the pipeline group (filter, expression, sum), the SIMD-enabled C build at 10M rows and about 50% selected took 1.52 ns per row with 1,024-row crumbs, 2.74 with a fused loop and 2.96 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-04-14de248f.md) · [previous report, `a02a15e6`](results/simd-crumble-2026-12-04.md) · [harness](scripts/simd_crumble/)
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233

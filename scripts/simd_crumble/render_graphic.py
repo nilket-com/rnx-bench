@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Render the SIMD crumble README graphic from a dated report's markdown tables.
 
-    python3 render_graphic.py results/simd-crumble-2026-12-04.md results/simd-crumble-2026-12-04.png
+    python3 render_graphic.py REPORT.md OUT.png [PREVIOUS_REPORT.md]
+
+With a previous report, the middle tile shows how far rnx's AXPY moved since that commit.
 
 The image draws only figures read from the report; nothing is typed in by hand.
 """
@@ -24,11 +26,14 @@ MUTED = "#93a3b8"
 FAINT = "#5c6b80"
 ACCENT = "#3b9eff"
 NEUTRAL = "#5f6f84"
+BEST = "#f2b84b"
 SANS = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
 
 KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
 PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
+# Routes at the report's commit, from its native-entry witness (see the report's Provenance).
+ROUTES = "rnx runs sum, dot, count, filtered and axpy (up to its 8 MiB staging cap) as native code; fused and cumsum run in the interpreter."
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",
@@ -76,17 +81,24 @@ def fmt(v: float) -> str:
 	return f"{v:.4f}"
 
 
-def main(report: Path, out: Path) -> None:
-	md = report.read_text()
-	title = md.splitlines()[0]
-	commit = re.search(r"`([0-9a-f]{8})`", title).group(1)
-	date = re.search(r"(\d{4}-\d{2}-\d{2})", title).group(1)
-	host = re.search(r"Host (\w+), CPU (\d+)", md)
-
+def primitive(md: str) -> dict[str, list[float]]:
 	prim = table_after(md, "### 1,000,000 elements")
 	header, body = prim[0], {r[0]: r[1:] for r in prim[1:]}
 	idx = [header.index(k) - 1 for k in KERNELS]
-	values = {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
+	return {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
+
+
+def commit_of(md: str) -> str:
+	return re.search(r"`([0-9a-f]{8})`", md.splitlines()[0]).group(1)
+
+
+def main(report: Path, out: Path, previous: Path | None = None) -> None:
+	md = report.read_text()
+	title = md.splitlines()[0]
+	commit = commit_of(md)
+	date = re.search(r"(\d{4}-\d{2}-\d{2})", title).group(1)
+	host = re.search(r"Host (\w+), CPU (\d+)", md)
+	values = primitive(md)
 
 	pipe = table_after(md, "## Pipeline group · rnx `" + commit + "`")
 	pheader = pipe[0]
@@ -110,6 +122,9 @@ def main(report: Path, out: Path) -> None:
 		else:
 			ax.add_patch(Rectangle((x, y), w, h, fc=color, ec="none", zorder=z))
 
+	def outline(x, y, w, h, color, radius=5, z=1.5):
+		ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={radius}", fc="none", ec=color, lw=1.1, zorder=z))
+
 	L, R = 40, W - 40
 
 	# Header.
@@ -126,9 +141,15 @@ def main(report: Path, out: Path) -> None:
 	axpy = values["rnx"][KERNELS.index("axpy")]
 	npaxpy = values["numpy"][KERNELS.index("axpy")]
 	crumb = dict((k, v) for k, v, _ in pipeline)
+	if previous:
+		pmd = previous.read_text()
+		before = primitive(pmd)["rnx"][KERNELS.index("axpy")]
+		middle = (f"{before / axpy:.0f}× faster", f"rnx AXPY since {commit_of(pmd)}", f"{fmt(before)} → {fmt(axpy)} ns  ·  {axpy / npaxpy:.1f}× numpy  ·  1M")
+	else:
+		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
 	tiles = [
 		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  1M elements"),
-		(f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted"),
+		middle,
 		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
 	]
 	tw = (R - L - 2 * 16) / 3
@@ -143,7 +164,7 @@ def main(report: Path, out: Path) -> None:
 	# Primitive table.
 	top = 300
 	text(L, top, "Primitive kernels  ·  1,000,000 elements", 17, weight="bold")
-	text(L, top + 22, "ns per element   ↓ lower is faster   bars: log scale", 10.5, ACCENT, family=MONO)
+	text(L, top + 22, "ns per element   ↓ lower is faster   bars: log scale   ★ fastest", 10.5, ACCENT, family=MONO)
 	name_w = 168
 	cw = (R - L - name_w) / len(KERNELS)
 	y0 = top + 38
@@ -154,6 +175,7 @@ def main(report: Path, out: Path) -> None:
 		text(L + name_w + j * cw + 12, y0 + 23, k, 11, MUTED, weight="bold")
 	lo, hi = math.log10(1e-4), math.log10(1e3)
 	rh = 50
+	best = [min(values[c][j] for c in PRIMITIVE_ROWS) for j in range(len(KERNELS))]
 	for i, c in enumerate(PRIMITIVE_ROWS):
 		y = y0 + 36 + i * rh
 		is_rnx = c.startswith("rnx")
@@ -164,30 +186,40 @@ def main(report: Path, out: Path) -> None:
 		text(L + 14, y + 30, c, 12.5, INK, weight="bold" if is_rnx else "normal")
 		for j, v in enumerate(values[c]):
 			x = L + name_w + j * cw + 12
-			text(x, y + 25, fmt(v), 12, INK if c == "rnx" else (MUTED if not is_rnx else INK), family=MONO, weight="bold" if c == "rnx" else "normal")
+			win = v == best[j]
+			if win:
+				outline(x - 7, y + 5, cw - 12, rh - 10, BEST)
+				text(x + cw - 26, y + 25, "★", 11, BEST, ha="right")
+			text(x, y + 25, fmt(v), 12, INK if (c == "rnx" or win) else (MUTED if not is_rnx else INK), family=MONO, weight="bold" if (c == "rnx" or win) else "normal")
 			full = cw - 26
 			rect(x, y + 34, full, 4, GRID, radius=2)
 			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo)))
 			rect(x, y + 34, full * frac, 4, ACCENT if c == "rnx" else NEUTRAL, radius=2, z=2)
 	tb = y0 + 36 + len(PRIMITIVE_ROWS) * rh
-	text(L, tb + 22, "rnx runs sum, dot, count and filtered as native code; its array-writing loops (axpy, fused, cumsum) run in the interpreter.", 10.5, MUTED)
+	text(L, tb + 22, ROUTES, 10.5, MUTED)
 
 	# Pipeline bars.
 	top = tb + 74
 	text(L, top, "Filter → expression → sum  ·  10M rows, about 50% kept", 17, weight="bold")
-	text(L, top + 22, "ns per row   ↓ lower is faster   log scale", 10.5, ACCENT, family=MONO)
+	text(L, top + 22, "ns per row   ↓ lower is faster   log scale   ★ fastest", 10.5, ACCENT, family=MONO)
 	top += 20
 	label_w = 290
 	bx, bw = L + label_w, R - L - label_w - 70
 	blo, bhi = math.log10(0.5), math.log10(1000)
 	bh = 30
 	y = top + 22
+	fastest = min(v for _, v, _ in pipeline)
 	for name, v, is_rnx in pipeline:
-		text(L + 2, y + 20, name, 12, INK, weight="bold" if is_rnx else "normal")
+		win = v == fastest
+		if win:
+			outline(L - 6, y + 2, R - L + 12, bh - 4, BEST)
+		text(L + 2, y + 20, name, 12, INK, weight="bold" if (is_rnx or win) else "normal")
 		w = bw * (math.log10(v) - blo) / (bhi - blo)
 		rect(bx, y + 7, bw, 16, "#0b111b", radius=3)
 		rect(bx, y + 7, w, 16, ACCENT if is_rnx else NEUTRAL, radius=3, z=2)
-		text(bx + w + 8, y + 20, fmt(v), 11.5, INK, family=MONO, weight="bold" if is_rnx else "normal")
+		text(bx + w + 8, y + 20, fmt(v), 11.5, INK, family=MONO, weight="bold" if (is_rnx or win) else "normal")
+		if win:
+			text(bx + w + 8 + 9.5 * len(fmt(v)) + 10, y + 20, "★", 11, BEST)
 		y += bh
 	for tick in (1, 10, 100, 1000):
 		x = bx + bw * (math.log10(tick) - blo) / (bhi - blo)
@@ -207,4 +239,4 @@ def main(report: Path, out: Path) -> None:
 
 
 if __name__ == "__main__":
-	main(Path(sys.argv[1]), Path(sys.argv[2]))
+	main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

@@ -46,9 +46,9 @@ BODIES = {
 	"dot": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet y = std::num::Array::from_f64_vec(ys);\n\tlet total = 0.0;", "let s = 0.0;\n\t\tlet j = 0;\n\t\twhile j < n {\n\t\t\ts += x[j] * y[j];\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += s;", ""),
 	"count": ("let m = std::num::Array::from_bool_vec(ms);\n\tlet total = 0;", "let j = 0;\n\t\twhile j < n {\n\t\t\tif m[j] {\n\t\t\t\ttotal += 1;\n\t\t\t}\n\t\t\tj += 1;\n\t\t}", ""),
 	"filtered": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet total = 0.0;", "let s = 0.0;\n\t\tlet j = 0;\n\t\twhile j < n {\n\t\t\tlet v = x[j];\n\t\t\tif v > 0.0 {\n\t\t\t\ts += v;\n\t\t\t}\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += s;", ""),
-	"axpy": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet y = ys;\n\tlet total = 0.0;", "let j = 0;\n\t\twhile j < n {\n\t\t\ty[j] = y[j] + 0.5 * x[j];\n\t\t\tj += 1;\n\t\t}", "let j = 0;\n\twhile j < n {\n\t\ttotal += y[j];\n\t\tj += 1;\n\t}"),
-	"fused": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet y = std::num::Array::from_f64_vec(ys);\n\tlet z = [];\n\tlet k = 0;\n\twhile k < n {\n\t\tz.push(0.0);\n\t\tk += 1;\n\t}\n\tlet total = 0.0;", "let j = 0;\n\t\twhile j < n {\n\t\t\tz[j] = x[j] * y[j] + x[j];\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += z[pass % n];", ""),
-	"cumsum": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet c = [];\n\tlet k = 0;\n\twhile k < n {\n\t\tc.push(0.0);\n\t\tk += 1;\n\t}\n\tlet total = 0.0;", "let acc = 0.0;\n\t\tlet j = 0;\n\t\twhile j < n {\n\t\t\tacc += x[j];\n\t\t\tc[j] = acc;\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += c[n - 1];", ""),
+	"axpy": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet y = std::num::Array::from_f64_vec(ys);\n\tlet total = 0.0;", "let j = 0;\n\t\twhile j < n {\n\t\t\ty[j] = y[j] + 0.5 * x[j];\n\t\t\tj += 1;\n\t\t}", "let j = 0;\n\twhile j < n {\n\t\ttotal += y[j];\n\t\tj += 1;\n\t}"),
+	"fused": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet y = std::num::Array::from_f64_vec(ys);\n\tlet zs = [];\n\tlet k = 0;\n\twhile k < n {\n\t\tzs.push(0.0);\n\t\tk += 1;\n\t}\n\tlet z = std::num::Array::from_f64_vec(zs);\n\tlet total = 0.0;", "let j = 0;\n\t\twhile j < n {\n\t\t\tz[j] = x[j] * y[j] + x[j];\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += z[pass % n];", ""),
+	"cumsum": ("let x = std::num::Array::from_f64_vec(xs);\n\tlet cs = [];\n\tlet k = 0;\n\twhile k < n {\n\t\tcs.push(0.0);\n\t\tk += 1;\n\t}\n\tlet c = std::num::Array::from_f64_vec(cs);\n\tlet total = 0.0;", "let acc = 0.0;\n\t\tlet j = 0;\n\t\twhile j < n {\n\t\t\tacc += x[j];\n\t\t\tc[j] = acc;\n\t\t\tj += 1;\n\t\t}\n\t\ttotal += c[n - 1];", ""),
 }
 
 
@@ -263,6 +263,7 @@ def render(r: dict) -> str:
 		"",
 		"- The timed array-writing kernels are observed through their checksums: `axpy` by the final sum of `y`, `fused` by one changing lane per pass, `cumsum` by its last lane per pass. Timed C also adds a full-array memory barrier per pass. Only a separate untimed control compares the complete final output arrays with scalar C"
 		+ (f" ({len(r['full_output_parity'])} contender, kernel and length cells, all equal)." if r.get("full_output_parity") else "."),
+		"- rnx holds every array as a packed `std::num::Array`, the destinations of `axpy`, `fused` and `cumsum` included. Reports before rnx `14de248f` used ordinary vectors for those destinations, because a packed array could not be assigned into before ADR 0402.",
 		"- `C SIMD` is the SIMD-enabled build (`-O3 -march=native -ffast-math`); its per-kernel instruction choice is not verified.",
 		"- `fused` is a multiply followed by an add. The SIMD-enabled C build may contract it to a fused multiply-add; the exact inputs make the two indistinguishable here.",
 		"- Polars has the sub-picosecond Boolean `count` cells. Polars and pyarrow both reuse one input Series or Array across passes, so their counts may come from a cached or bitmap count rather than a fresh scan of each value.",
