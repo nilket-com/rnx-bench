@@ -1,0 +1,103 @@
+fn mix(i) {
+	let h1 = (i * 1597334677) % 2147483648;
+	let h2 = ((h1 ^ (h1 >> 13)) * 1103515245) % 2147483648;
+	h2 ^ (h2 >> 16)
+}
+
+fn sel1(s, t) {
+	s < t
+}
+
+fn mul1(a, b) {
+	a * b
+}
+
+fn addhalf1(a, x) {
+	a + 0.5 * x
+}
+
+fn sub1(b, y) {
+	b - y
+}
+
+fn sel_lt(s, t, base, len, idx) {
+	let k = 0;
+	let j = 0;
+	while j < len {
+		idx[k] = j;
+		if s[base + j] < t {
+			k += 1;
+		}
+		j += 1;
+	}
+	k
+}
+
+fn mul_sel(x, y, base, idx, k, a) {
+	let m = 0;
+	while m < k {
+		let r = base + idx[m];
+		a[m] = x[r] * y[r];
+		m += 1;
+	}
+}
+
+fn addhalf_sel(a, x, base, idx, k, b) {
+	let m = 0;
+	while m < k {
+		b[m] = a[m] + 0.5 * x[base + idx[m]];
+		m += 1;
+	}
+}
+
+fn sub_sel(b, y, base, idx, k, e) {
+	let m = 0;
+	while m < k {
+		e[m] = b[m] - y[base + idx[m]];
+		m += 1;
+	}
+}
+
+fn sum(e, k) {
+	let s = 0.0;
+	let m = 0;
+	while m < k {
+		s += e[m];
+		m += 1;
+	}
+	s
+}
+
+pub fn main(args) {
+	let xs = [];
+	let ys = [];
+	let ss = [];
+	let i = 0;
+	while i < 10000000 {
+		let h = mix(i);
+		xs.push(((h % 64) as f64) * 0.25 - 8.0);
+		ys.push((((h >> 6) % 32) as f64) * 0.5 - 8.0);
+		ss.push((h >> 11) % 100);
+		i += 1;
+	}
+	let x = std::num::Array::from_f64_vec(xs);
+	let y = std::num::Array::from_f64_vec(ys);
+	let s = std::num::Array::from_i64_vec(ss);
+	let n = 10000000;
+	let t = 50;
+	let count = 0;
+	let total = 0.0;
+	let pass = 0;
+	while pass < 16 {
+		let j = 0;
+		while j < n {
+			if s[j] < t {
+				total += x[j] * y[j] + 0.5 * x[j] - y[j];
+				count += 1;
+			}
+			j += 1;
+		}
+		pass += 1;
+	}
+	println!("{} {}", count, total);
+}
