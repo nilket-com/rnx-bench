@@ -45,6 +45,21 @@ Each sample starts with a source file and ends when the program exits (`rnx` use
 
 Previous snapshots: [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
 
+## SIMD crumble
+
+Vector work across rnx, the Python data stack, DuckDB and C, measured apart from the matrix above (rnx ADR 0401). A crumb is the small, cache-resident batch of rows that moves through an arithmetic pipeline; the crumbler is the part of an engine that drives each primitive over one crumb at a time. It is a progress table: the same kernels at each published rnx commit, losing cells included.
+
+ns per element at 1M elements on strix, rnx `a02a15e6`, one CPU:
+
+| | sum | dot | count | filtered | axpy | fused | cumsum |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| rnx | 0.713 | 1.09 | 1.28 | 1.00 | 57.6 | 70.0 | 43.0 |
+| numpy | 0.137 | 0.154 | 0.0236 | 1.84 | 0.490 | 0.749 | 1.54 |
+| polars | 0.0879 | 0.402 | 0.000559 | 0.369 | 0.630 | 0.712 | 2.28 |
+| C SIMD-enabled | 0.102 | 0.197 | 0.176 | 0.108 | 0.242 | 0.324 | 0.361 |
+
+rnx runs the four reductions natively; its array-writing loops are interpreted. In the pipeline group (filter, expression, sum), the SIMD-enabled C build at 10M rows and about 50% selected took 1.52 ns per row with 1,024-row crumbs, 2.71 with a fused loop and 2.72 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-04.md) · [harness](scripts/simd_crumble/)
+
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233
 
