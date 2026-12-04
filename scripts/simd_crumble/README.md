@@ -44,3 +44,7 @@ Every timed count and total must equal scalar C's.
         --python VENV/bin/python --out NEW_DIR [--rounds 5]
 
 `requirements.txt` pins the Python stack used for the published reports.
+
+`render_graphic.py REPORT.md OUT.png` draws the README graphic from a dated
+report's own tables (Matplotlib). Regenerate the image from the report; never
+edit it by hand.

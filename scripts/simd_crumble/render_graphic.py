@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Render the SIMD crumble README graphic from a dated report's markdown tables.
+
+    python3 render_graphic.py results/simd-crumble-2026-12-04.md results/simd-crumble-2026-12-04.png
+
+The image draws only figures read from the report; nothing is typed in by hand.
+"""
+import math
+import re
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+from matplotlib.figure import Figure
+from matplotlib.patches import FancyBboxPatch, Rectangle
+
+SURFACE = "#070b12"
+PANEL = "#0d1420"
+GRID = "#1c2636"
+INK = "#e8eef6"
+MUTED = "#93a3b8"
+FAINT = "#5c6b80"
+ACCENT = "#3b9eff"
+NEUTRAL = "#5f6f84"
+SANS = "DejaVu Sans"
+MONO = "DejaVu Sans Mono"
+
+KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
+PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
+PIPELINE_ROWS = {
+	"C SIMD crumb1024": "C, 1,024-row crumbs",
+	"polars-streaming": "polars streaming",
+	"polars-lazy": "polars lazy",
+	"duckdb": "DuckDB",
+	"C SIMD fused": "C, fused loop",
+	"C SIMD column": "C, whole columns",
+	"pyarrow": "pyarrow",
+	"numexpr": "numexpr",
+	"pandas": "pandas",
+	"numpy": "numpy",
+	"python": "Python",
+	"rnx fused": "rnx fused (interpreted)",
+	"rnx crumb1024": "rnx crumbs (legacy engine)",
+}
+
+
+def table_after(markdown: str, heading: str) -> list[list[str]]:
+	lines = markdown.splitlines()
+	start = next(i for i, line in enumerate(lines) if line.strip() == heading)
+	rows = []
+	for line in lines[start + 1 :]:
+		if line.startswith("|"):
+			cells = [c.strip() for c in line.strip().strip("|").split("|")]
+			if not set(cells[0]) <= set("-: "):
+				rows.append(cells)
+		elif rows:
+			break
+	return rows
+
+
+def number(text: str) -> float:
+	return float(text.replace(",", ""))
+
+
+def fmt(v: float) -> str:
+	if v >= 100:
+		return f"{v:,.0f}"
+	if v >= 10:
+		return f"{v:.1f}"
+	if v >= 1:
+		return f"{v:.2f}"
+	if v >= 0.01:
+		return f"{v:.3f}".rstrip("0").rstrip(".") if v < 0.1 else f"{v:.2f}"
+	return f"{v:.4f}"
+
+
+def main(report: Path, out: Path) -> None:
+	md = report.read_text()
+	title = md.splitlines()[0]
+	commit = re.search(r"`([0-9a-f]{8})`", title).group(1)
+	date = re.search(r"(\d{4}-\d{2}-\d{2})", title).group(1)
+	host = re.search(r"Host (\w+), CPU (\d+)", md)
+
+	prim = table_after(md, "### 1,000,000 elements")
+	header, body = prim[0], {r[0]: r[1:] for r in prim[1:]}
+	idx = [header.index(k) - 1 for k in KERNELS]
+	values = {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
+
+	pipe = table_after(md, "## Pipeline group · rnx `" + commit + "`")
+	pheader = pipe[0]
+	col = next(i for i, h in enumerate(pheader) if h.startswith("10,000,000 rows, about 50%")) - 1
+	prow = {r[0]: r[1:] for r in pipe[1:]}
+	pipeline = sorted(((PIPELINE_ROWS[k], number(prow[k][col]), k.startswith("rnx")) for k in PIPELINE_ROWS), key=lambda t: t[1])
+
+	W, H = 1040, 1640
+	fig = Figure(figsize=(W / 100, H / 100), dpi=200, facecolor=SURFACE)
+	ax = fig.add_axes([0, 0, 1, 1])
+	ax.set_xlim(0, W)
+	ax.set_ylim(H, 0)
+	ax.axis("off")
+
+	def text(x, y, s, size=11, color=INK, weight="normal", family=SANS, ha="left", va="baseline"):
+		ax.text(x, y, s, fontsize=size, color=color, fontweight=weight, family=family, ha=ha, va=va)
+
+	def rect(x, y, w, h, color, radius=0.0, z=1):
+		if radius:
+			ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={radius}", fc=color, ec="none", zorder=z))
+		else:
+			ax.add_patch(Rectangle((x, y), w, h, fc=color, ec="none", zorder=z))
+
+	L, R = 40, W - 40
+
+	# Header.
+	rect(L, 22, R - L, 1.5, GRID)
+	rect(L, 21, 90, 3.5, ACCENT)
+	text(L, 82, "SIMD crumble", 30, weight="bold")
+	text(L, 112, f"rnx against the Python data stack and C  ·  {host.group(1)}, one CPU  ·  {date}", 12, MUTED)
+	text(R, 66, "rnx", 11, MUTED, family=MONO, ha="right")
+	text(R, 96, commit, 19, ACCENT, weight="bold", family=MONO, ha="right")
+
+	# Hero tiles: the best native cell, the worst gap, and the crumb result.
+	dot = values["rnx"][KERNELS.index("dot")]
+	cdot = values["C scalar"][KERNELS.index("dot")]
+	axpy = values["rnx"][KERNELS.index("axpy")]
+	npaxpy = values["numpy"][KERNELS.index("axpy")]
+	crumb = dict((k, v) for k, v, _ in pipeline)
+	tiles = [
+		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  1M elements"),
+		(f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted"),
+		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
+	]
+	tw = (R - L - 2 * 16) / 3
+	for i, (big, label, sub) in enumerate(tiles):
+		x = L + i * (tw + 16)
+		rect(x, 140, tw, 112, PANEL, radius=6)
+		rect(x, 140, 4, 112, ACCENT if i < 2 else NEUTRAL)
+		text(x + 22, 196, big, 30, ACCENT if i < 2 else INK, weight="bold")
+		text(x + 22, 222, label, 12.5, INK, weight="bold")
+		text(x + 22, 241, sub, 10.5, MUTED)
+
+	# Primitive table.
+	top = 300
+	text(L, top, "Primitive kernels  ·  1,000,000 elements", 17, weight="bold")
+	text(L, top + 22, "ns per element   ↓ lower is faster   bars: log scale", 10.5, ACCENT, family=MONO)
+	name_w = 168
+	cw = (R - L - name_w) / len(KERNELS)
+	y0 = top + 38
+	rect(L, y0, R - L, 1.5, ACCENT)
+	rect(L, y0 + 1.5, R - L, 34, PANEL)
+	text(L + 14, y0 + 23, "Contender", 11, MUTED, weight="bold")
+	for j, k in enumerate(KERNELS):
+		text(L + name_w + j * cw + 12, y0 + 23, k, 11, MUTED, weight="bold")
+	lo, hi = math.log10(1e-4), math.log10(1e3)
+	rh = 50
+	for i, c in enumerate(PRIMITIVE_ROWS):
+		y = y0 + 36 + i * rh
+		is_rnx = c.startswith("rnx")
+		if c == "rnx":
+			rect(L, y, R - L, rh, "#0c1a2c")
+			rect(L, y, 4, rh, ACCENT)
+		rect(L, y + rh - 1, R - L, 1, GRID)
+		text(L + 14, y + 30, c, 12.5, INK, weight="bold" if is_rnx else "normal")
+		for j, v in enumerate(values[c]):
+			x = L + name_w + j * cw + 12
+			text(x, y + 25, fmt(v), 12, INK if c == "rnx" else (MUTED if not is_rnx else INK), family=MONO, weight="bold" if c == "rnx" else "normal")
+			full = cw - 26
+			rect(x, y + 34, full, 4, GRID, radius=2)
+			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo)))
+			rect(x, y + 34, full * frac, 4, ACCENT if c == "rnx" else NEUTRAL, radius=2, z=2)
+	tb = y0 + 36 + len(PRIMITIVE_ROWS) * rh
+	text(L, tb + 22, "rnx runs sum, dot, count and filtered as native code; its array-writing loops (axpy, fused, cumsum) run in the interpreter.", 10.5, MUTED)
+
+	# Pipeline bars.
+	top = tb + 74
+	text(L, top, "Filter → expression → sum  ·  10M rows, about 50% kept", 17, weight="bold")
+	text(L, top + 22, "ns per row   ↓ lower is faster   log scale", 10.5, ACCENT, family=MONO)
+	top += 20
+	label_w = 290
+	bx, bw = L + label_w, R - L - label_w - 70
+	blo, bhi = math.log10(0.5), math.log10(1000)
+	bh = 30
+	y = top + 22
+	for name, v, is_rnx in pipeline:
+		text(L + 2, y + 20, name, 12, INK, weight="bold" if is_rnx else "normal")
+		w = bw * (math.log10(v) - blo) / (bhi - blo)
+		rect(bx, y + 7, bw, 16, "#0b111b", radius=3)
+		rect(bx, y + 7, w, 16, ACCENT if is_rnx else NEUTRAL, radius=3, z=2)
+		text(bx + w + 8, y + 20, fmt(v), 11.5, INK, family=MONO, weight="bold" if is_rnx else "normal")
+		y += bh
+	for tick in (1, 10, 100, 1000):
+		x = bx + bw * (math.log10(tick) - blo) / (bhi - blo)
+		rect(x, top + 26, 1, y - top - 26, GRID, z=0.5)
+		text(x, y + 16, f"{tick:,}", 9.5, FAINT, family=MONO, ha="center")
+
+	# Footer.
+	fy = y + 50
+	rect(L, fy - 22, R - L, 1, GRID)
+	text(L, fy, "Median of five within-round slopes, every process pinned to one CPU. Every timed result equals scalar C's.", 10.5, MUTED)
+	text(L, fy + 20, f"Full tables, method and receipts: {report.as_posix()}", 10.5, MUTED)
+
+	H = fy + 40
+	fig.set_size_inches(W / 100, H / 100)
+	ax.set_ylim(H, 0)
+	fig.savefig(out, facecolor=SURFACE)
+
+
+if __name__ == "__main__":
+	main(Path(sys.argv[1]), Path(sys.argv[2]))

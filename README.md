@@ -3,6 +3,8 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
+![SIMD crumble on strix, rnx a02a15e6, one CPU. At 1M elements native rnx reductions take 0.71 to 1.28 ns per element, and the dot product is 3.0 times scalar C; rnx AXPY still runs interpreted at 57.6 ns, 118 times numpy. In the filter, expression and sum pipeline at 10M rows with about half the rows kept, C with 1,024-row crumbs takes 1.52 ns per row, polars streaming 1.65, DuckDB 2.47, numpy 9.61, and rnx 76.5 interpreted. Full tables are in the linked report.](results/simd-crumble-2026-12-04.png)
+
 ## Current cross-runtime matrix
 
 Measured on Strix (Intel Core i9-14900K) on November 30, 2026, using published rnx `c962006f`. Values are **milliseconds from source to exit, median of 12 shuffled samples**, with all processes pinned to CPU 4 and zero thermal throttles. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. Deno is deprecated and omitted; a dash marks an unmeasured cell.
