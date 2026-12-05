@@ -4,7 +4,7 @@
 	python3 render_graphic.py REPORT.md OUT.png [PREVIOUS_REPORT.md]
 
 With a previous report, the middle tile shows rnx's largest speedup since that commit,
-over the primitive kernels at 1M elements and the fused pipeline at 10M rows.
+over the primitive kernels at PRIMITIVE_SIZE elements and the fused pipeline at 10M rows.
 
 The image draws only figures read from the report; nothing is typed in by hand.
 """
@@ -34,7 +34,10 @@ MONO = "DejaVu Sans Mono"
 KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
 PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 # Routes at the report's commit, from its native-entry witness (see the report's Provenance).
-ROUTES = "rnx runs the reductions and the fused pipeline natively, and axpy, fused and cumsum natively up to 8 MiB of output."
+# The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
+PRIMITIVE_SIZE = "10,000,000"
+PRIMITIVE_SHORT = "10M"
+ROUTES = "rnx runs every primitive kernel and the fused pipeline natively; writes over 8 MiB commit in 1,024-element tiles (ADR 0408)."
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",
@@ -67,10 +70,17 @@ def table_after(markdown: str, heading: str) -> list[list[str]]:
 
 
 def number(text: str) -> float:
+	"""A table cell; "≤0" marks a nonpositive slope (a cached result), drawn as zero."""
+	if text == "≤0":
+		return 0.0
 	return float(text.replace(",", ""))
 
 
 def fmt(v: float) -> str:
+	if v <= 0:
+		return "≤0"
+	if v < 1e-4:
+		return "<0.0001"
 	if v >= 100:
 		return f"{v:,.0f}"
 	if v >= 10:
@@ -83,7 +93,7 @@ def fmt(v: float) -> str:
 
 
 def primitive(md: str) -> dict[str, list[float]]:
-	prim = table_after(md, "### 1,000,000 elements")
+	prim = table_after(md, f"### {PRIMITIVE_SIZE} elements")
 	header, body = prim[0], {r[0]: r[1:] for r in prim[1:]}
 	idx = [header.index(k) - 1 for k in KERNELS]
 	return {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
@@ -157,7 +167,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	else:
 		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
 	tiles = [
-		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  1M elements"),
+		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  {PRIMITIVE_SHORT} elements"),
 		middle,
 		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
 	]
@@ -172,7 +182,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 
 	# Primitive table.
 	top = 300
-	text(L, top, "Primitive kernels  ·  1,000,000 elements", 17, weight="bold")
+	text(L, top, f"Primitive kernels  ·  {PRIMITIVE_SIZE} elements", 17, weight="bold")
 	text(L, top + 22, "ns per element   ↓ lower is faster   bars: log scale   ★ fastest", 10.5, ACCENT, family=MONO)
 	name_w = 168
 	cw = (R - L - name_w) / len(KERNELS)
@@ -202,7 +212,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			text(x, y + 25, fmt(v), 12, INK if (c == "rnx" or win) else (MUTED if not is_rnx else INK), family=MONO, weight="bold" if (c == "rnx" or win) else "normal")
 			full = cw - 26
 			rect(x, y + 34, full, 4, GRID, radius=2)
-			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo)))
+			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo))) if v > 0 else 0.02
 			rect(x, y + 34, full * frac, 4, ACCENT if c == "rnx" else NEUTRAL, radius=2, z=2)
 	tb = y0 + 36 + len(PRIMITIVE_ROWS) * rh
 	text(L, tb + 22, ROUTES, 10.5, MUTED)
