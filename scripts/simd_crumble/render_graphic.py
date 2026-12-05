@@ -34,7 +34,7 @@ MONO = "DejaVu Sans Mono"
 KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
 PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 # Routes at the report's commit, from its native-entry witness (see the report's Provenance).
-ROUTES = "rnx runs sum, dot, count, filtered, axpy (up to 8 MiB) and the fused pipeline natively; primitive fused and cumsum are interpreted."
+ROUTES = "rnx runs the reductions and the fused pipeline natively, and axpy, fused and cumsum natively up to 8 MiB of output."
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",

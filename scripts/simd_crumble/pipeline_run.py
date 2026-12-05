@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from run import MAX_RUN_NS, TIMEOUT_S, first_estimate, size_window, window
+
 HERE = Path(__file__).resolve().parent
 SIZES = [1_000_000, 10_000_000]
 THRESHOLDS = [5, 50]
@@ -257,13 +259,13 @@ def main() -> None:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, t, n, passes)
 			start = time.perf_counter_ns()
-			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=1800)
+			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
 		if res.returncode != 0:
 			raise RuntimeError((c, t, n, passes, res.returncode, res.stderr[-2000:]))
 		key = (t, n, passes)
 		if key not in expected:
-			ref = subprocess.run(command("C scalar fused", t, n, passes), capture_output=True, text=True, check=True).stdout.split()
+			ref = subprocess.run(command("C scalar fused", t, n, passes), capture_output=True, text=True, check=True, timeout=TIMEOUT_S).stdout.split()
 			expected[key] = (int(ref[0]), float(ref[1]))
 		got = res.stdout.split()
 		val = (int(got[0]), float(got[1]))
@@ -278,15 +280,26 @@ def main() -> None:
 				line = subprocess.run([str(bins[build]), strategy, "50", str(n), "1"], capture_output=True, text=True, check=True).stdout.split()
 				scratch_bytes[f"{strategy}|{n}"] = int(line[2])
 
+	# Every output is checked against scalar C fused at the same pass count, so no contender's k
+	# may grow past what that reference can run within MAX_RUN_NS (see run.py).
+	ref_caps: dict = {}
+
+	def reference_cap(t: int, n: int) -> int:
+		if (t, n) not in ref_caps:
+			hi = 4 * max(1, PILOT // n)
+			ref_caps[(t, n)] = max(1, int(MAX_RUN_NS * hi / (4 * max(run("C scalar fused", t, n, hi), 1))))
+		return ref_caps[(t, n)]
+
 	counts: dict = {}
 	for t in THRESHOLDS:
 		for n in sizes:
 			for c in contenders:
 				lo, hi = max(1, PILOT // n), 4 * max(1, PILOT // n)
-				est = (run(c, t, n, hi) - run(c, t, n, lo)) / ((hi - lo) * n)
-				k = max(1, round(TARGET_NS / (3 * n * est))) if est > 0 else 4 * lo
+				t_lo, t_hi = run(c, t, n, lo), run(c, t, n, hi)
+				k_max = reference_cap(t, n)
+				k = size_window(first_estimate(n, lo, hi, t_lo, t_hi), lambda k: window(lambda p: run(c, t, n, p), k), k_max)
 				counts[f"{c}|{t}|{n}"] = (k, 4 * k)
-				print(f"pilot {c} t={t} {n}: {est:.3g} ns/row -> passes {k},{4 * k}", flush=True)
+				print(f"pilot {c} t={t} {n}: passes {k},{4 * k} (reference cap {k_max})", flush=True)
 
 	cells = []
 	for t in THRESHOLDS:

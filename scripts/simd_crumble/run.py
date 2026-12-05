@@ -6,8 +6,17 @@ process taking a kernel, a length and a pass count. The time per element is the
 slope between two pass counts in the same round, so startup, imports and input
 construction cancel. A separate one-pass run at 1M elements gives the time to
 the first result, imports included. Every output must equal scalar C's.
+
+--counts PREV/RESULT.json seeds pass counts from an earlier run on the same host for every
+contender whose program is unchanged (same rnx revision, Python stack or gcc) and whose earlier
+window was neither short nor long. One window under this run's settings confirms or resizes each
+seed; the other cells are sized from scratch. Each settled cell is saved in COUNTS.json and each
+timed process in SAMPLES.jsonl as it ends, so --resume continues an interrupted run in the same
+directory without sizing or timing anything twice. RUN.json binds a resume to the same inputs,
+byte for byte.
 """
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -24,7 +33,13 @@ KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
 SIZES = [1_000, 65_536, 1_000_000, 10_000_000]
 PILOT = 2**20
 TARGET_NS = 600e6
+REFINE_STEPS = 6
+MAX_STEP = 16
+MAX_RUN_NS = 10e9
+TIMEOUT_S = 900
 FIRST_N = 1_000_000
+PYTHON_STACK = {"numpy", "pyarrow", "pandas", "polars", "Python"}
+C_CONTENDERS = {"C scalar", "C SIMD"}
 
 PRELUDE = """pub fn main(args) {
 	let xs = [];
@@ -77,33 +92,143 @@ def pilot_counts(n: int) -> tuple[int, int]:
 	return k, 4 * k
 
 
+def size_window(k: int, window, k_max: int | None = None) -> int:
+	"""Grow k until one measured k-to-4k window differs by at least half the target.
+
+	A single pilot sample can be inflated by one slow process, which leaves a window of a few
+	milliseconds that timer and startup noise then dominate. window(k) runs k and 4k passes once
+	and returns (4k time - k time, 4k time). Cells whose cost stays near zero (a cached count)
+	stop after REFINE_STEPS. A noisy or nonpositive difference can never grow the next 4k run past
+	MAX_RUN_NS: the 4k run's whole time bounds its per-pass cost from above. k never exceeds
+	k_max, the most passes the scalar C reference can run at the same count within MAX_RUN_NS.
+	"""
+	if k_max is not None:
+		k = min(k, k_max)
+	for _ in range(REFINE_STEPS):
+		d, total = window(k)
+		if d >= TARGET_NS / 2 or (k_max is not None and k >= k_max):
+			break
+		step = TARGET_NS / d if d > 0 else MAX_STEP
+		step = min(MAX_STEP, max(2.0, step), MAX_RUN_NS / max(total, 1))
+		if step <= 1:
+			break
+		k = max(k + 1, round(k * step))
+		if k_max is not None:
+			k = min(k, k_max)
+	return k
+
+
+def window(timed, k: int) -> tuple[int, int]:
+	"""Time k and 4k passes once each; return the difference and the 4k time."""
+	lo, hi = timed(k), timed(4 * k)
+	return hi - lo, hi
+
+
+def first_estimate(n: int, lo: int, hi: int, t_lo: int, t_hi: int) -> int:
+	"""The first k from the pilot launches, capped so its 4k run stays within MAX_RUN_NS.
+
+	A noisy pilot difference near zero would otherwise ask for an enormous k. The whole hi-pass
+	time includes startup, so t_hi / hi bounds the per-pass cost from above and the cap is safe.
+	"""
+	est = (t_hi - t_lo) / ((hi - lo) * n)
+	k = max(1, round(TARGET_NS / (3 * n * est))) if est > 0 else 4 * lo
+	cap = max(1, int(MAX_RUN_NS * hi / (4 * max(t_hi, 1))))
+	return min(k, cap)
+
+
+def confirm_window(k: int, window, k_max: int | None = None) -> int:
+	"""Check a seeded k with one window under this run's settings; resize it when it no longer fits.
+
+	A window grown past MAX_RUN_NS (counts from a faster clock) shrinks in proportion first; a
+	short one grows through size_window, never past k_max.
+	"""
+	if k_max is not None:
+		k = min(k, k_max)
+	for _ in range(REFINE_STEPS):
+		d, total = window(k)
+		if total <= MAX_RUN_NS:
+			break
+		k = max(1, int(k * MAX_RUN_NS / (1.25 * total)))
+	if total <= MAX_RUN_NS and (d >= TARGET_NS / 2 or (k_max is not None and k >= k_max)):
+		return k
+	return size_window(k, window, k_max)
+
+
+def read_journal(path: Path) -> list:
+	"""Rows of a JSON-lines journal, after cutting a torn last line left by an interruption.
+
+	Only the unterminated tail can be torn: a line that ends in a newline was written whole, so a
+	malformed one is corruption and stops the run. Cutting the tail before the next append keeps a
+	retried sample from being glued onto it.
+	"""
+	if not path.exists():
+		return []
+	data = path.read_bytes()
+	if data and not data.endswith(b"\n"):
+		cut = data.rfind(b"\n") + 1
+		with path.open("r+b") as f:
+			f.truncate(cut)
+		data = data[:cut]
+	rows = []
+	for number, line in enumerate(data.decode().splitlines(), 1):
+		try:
+			rows.append(json.loads(line))
+		except json.JSONDecodeError as error:
+			raise SystemExit(f"{path}:{number}: corrupt journal line: {error}") from None
+	return rows
+
+
+def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
+	"""Pass counts from an earlier RESULT.json that still fit this run.
+
+	Only the same host qualifies. A contender keeps its counts while its program is unchanged:
+	rnx and rnx native off at the same revision, the Python stack at the same versions, C at the
+	same gcc. A cell whose earlier window was short (median 4k - k below a quarter of the target)
+	or long (any 4k run beyond MAX_RUN_NS) is sized again.
+	"""
+	old = prev.get("versions", {})
+	if old.get("host") != versions["host"]:
+		return {}
+	same = {
+		"rnx": prev.get("rev") == rev and old.get("rnx") == versions["rnx"],
+		"python": old.get("python") == versions["python"],
+		"gcc": old.get("gcc") == versions["gcc"],
+	}
+	samples = prev.get("samples_ns", {})
+	kept = {}
+	for cell, (lo, hi) in prev.get("pass_counts", {}).items():
+		c = cell.split("|")[0]
+		group = "rnx" if c.startswith("rnx") else "python" if c in PYTHON_STACK else "gcc" if c in C_CONTENDERS else None
+		if group is None or not same[group]:
+			continue
+		a = {s["round"]: s["ns"] for s in samples.get(f"{cell}|k", [])}
+		b = {s["round"]: s["ns"] for s in samples.get(f"{cell}|4k", [])}
+		diffs = [b[r] - a[r] for r in a if r in b]
+		if not diffs or statistics.median(diffs) < TARGET_NS / 4 or max(b.values()) > MAX_RUN_NS:
+			continue
+		kept[cell] = (lo, hi)
+	return kept
+
+
 def parse(kernel: str, text: str):
 	text = text.strip()
 	return int(text) if kernel == "count" else float(text)
 
 
-def main() -> None:
-	ap = argparse.ArgumentParser()
-	ap.add_argument("--rnx", type=Path, required=True)
-	ap.add_argument("--rev", required=True)
-	ap.add_argument("--python", type=Path, required=True, help="interpreter with numpy, pyarrow, pandas and polars")
-	ap.add_argument("--out", type=Path, required=True)
-	ap.add_argument("--cpu", type=int, default=4)
-	ap.add_argument("--rounds", type=int, default=5)
-	ap.add_argument("--seed", type=int, default=20261204)
-	ap.add_argument("--kernels", default=",".join(KERNELS))
-	ap.add_argument("--sizes", default=",".join(map(str, SIZES)))
-	ap.add_argument("--only", default="", help="comma-separated contender names")
-	args = ap.parse_args()
-	kernels = args.kernels.split(",")
-	sizes = [int(s) for s in args.sizes.split(",")]
-	out = args.out.resolve()
-	out.mkdir(parents=True, exist_ok=False)
-	(out / "rune").mkdir()
-	cache = out / "rnx-cache"
-	cache.mkdir()
+def digest(path: Path) -> str:
+	return hashlib.sha256(path.read_bytes()).hexdigest()
 
-	env = dict(
+
+def sysfs(path: str) -> str | None:
+	"""One sysfs value, or None where the host has no such file."""
+	try:
+		return Path(path).read_text().strip()
+	except OSError:
+		return None
+
+
+def bench_env(cache: Path) -> dict:
+	return dict(
 		os.environ,
 		RNX_CONFIG="",
 		NO_COLOR="1",
@@ -114,18 +239,22 @@ def main() -> None:
 		POLARS_MAX_THREADS="1",
 		XDG_CACHE_HOME=str(cache),
 	)
-	c_src = HERE / "vector.c"
+
+
+def build_c(out: Path) -> dict:
 	bins = {}
 	for name, flags in [
 		("C scalar", ["-O2", "-fno-tree-vectorize", "-ffp-contract=off"]),
 		("C SIMD", ["-O3", "-march=native", "-ffast-math"]),
 	]:
 		exe = out / name.replace(" ", "-").lower()
-		subprocess.run(["gcc", *flags, "-o", str(exe), str(c_src)], check=True)
+		subprocess.run(["gcc", *flags, "-o", str(exe), str(HERE / "vector.c")], check=True)
 		bins[name] = exe
+	return bins
 
-	rnx = str(args.rnx.resolve())
-	py = str(args.python)
+
+def commander(out: Path, bins: dict, rnx: str, py: str):
+	"""The command line of one contender process; Rune sources are written under out/rune."""
 	contender_py = str(HERE / "contender.py")
 
 	def command(contender: str, kernel: str, n: int, passes: int, full: bool = False) -> list[str]:
@@ -140,6 +269,36 @@ def main() -> None:
 			return [rnx, "--color=never", "run", *flags, "--budget", str(2**40 - 1), str(src)]
 		return [py, "-I", contender_py, contender.split()[0].lower(), kernel, str(n), str(passes), *extra]
 
+	return command
+
+
+def main() -> None:
+	ap = argparse.ArgumentParser()
+	ap.add_argument("--rnx", type=Path, required=True)
+	ap.add_argument("--rev", required=True)
+	ap.add_argument("--python", type=Path, required=True, help="interpreter with numpy, pyarrow, pandas and polars")
+	ap.add_argument("--out", type=Path, required=True)
+	ap.add_argument("--cpu", type=int, default=4)
+	ap.add_argument("--rounds", type=int, default=5)
+	ap.add_argument("--seed", type=int, default=20261204)
+	ap.add_argument("--kernels", default=",".join(KERNELS))
+	ap.add_argument("--sizes", default=",".join(map(str, SIZES)))
+	ap.add_argument("--only", default="", help="comma-separated contender names")
+	ap.add_argument("--counts", type=Path, help="an earlier RESULT.json on this host; see the module note")
+	ap.add_argument("--resume", action="store_true", help="continue an interrupted run in --out")
+	args = ap.parse_args()
+	kernels = args.kernels.split(",")
+	sizes = [int(s) for s in args.sizes.split(",")]
+	out = args.out.resolve()
+	out.mkdir(parents=True, exist_ok=args.resume)
+	(out / "rune").mkdir(exist_ok=args.resume)
+	cache = out / "rnx-cache"
+	cache.mkdir(exist_ok=args.resume)
+
+	env = bench_env(cache)
+	rnx = str(args.rnx.resolve())
+	py = str(args.python)
+
 	contenders = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 	if args.only:
 		keep = set(args.only.split(","))
@@ -152,20 +311,40 @@ def main() -> None:
 		"gcc": subprocess.run(["gcc", "--version"], capture_output=True, text=True).stdout.splitlines()[0],
 		"host": platform.node(),
 		"cpu": args.cpu,
+		"no_turbo": sysfs("/sys/devices/system/cpu/intel_pstate/no_turbo"),
+		"governor": sysfs(f"/sys/devices/system/cpu/cpu{args.cpu}/cpufreq/scaling_governor"),
 	}
+	# A resumed run must be the same run: the same programs byte for byte, matrix, seed and host
+	# settings. The check comes before the C build, so a changed vector.c cannot slip in.
+	inputs = {name: digest(path) for name, path in [
+		("run.py", HERE / "run.py"),
+		("contender.py", HERE / "contender.py"),
+		("vector.c", HERE / "vector.c"),
+		("rnx", Path(rnx)),
+		("python", Path(py).resolve()),
+	]}
+	meta = dict(rev=args.rev, rnx=rnx, inputs=inputs, versions=versions, kernels=kernels, sizes=sizes, contenders=contenders, rounds=args.rounds, seed=args.seed)
+	meta_path = out / "RUN.json"
+	if args.resume and meta_path.exists():
+		if json.loads(meta_path.read_text()) != meta:
+			raise SystemExit(f"{meta_path} describes a different run; refusing to resume")
+	else:
+		meta_path.write_text(json.dumps(meta, indent=1))
+	bins = build_c(out)
+	command = commander(out, bins, rnx, py)
 	expected: dict = {}
 
 	def run(c: str, kernel: str, n: int, passes: int) -> int:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, kernel, n, passes)
 			start = time.perf_counter_ns()
-			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=900)
+			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
 		if res.returncode != 0:
 			raise RuntimeError((c, kernel, n, passes, res.returncode, res.stderr[-2000:]))
 		key = (kernel, n, passes)
 		if key not in expected:
-			ref = subprocess.run(command("C scalar", kernel, n, passes), capture_output=True, text=True, check=True)
+			ref = subprocess.run(command("C scalar", kernel, n, passes), capture_output=True, text=True, check=True, timeout=TIMEOUT_S)
 			expected[key] = parse(kernel, ref.stdout)
 		val = parse(kernel, res.stdout)
 		if val != expected[key]:
@@ -176,12 +355,12 @@ def main() -> None:
 	parity: dict = {}
 	for kernel in [k for k in kernels if k in FULL_OUTPUT]:
 		for n in PARITY_SIZES:
-			ref = subprocess.run(command("C scalar", kernel, n, PARITY_PASSES, True), capture_output=True, text=True, check=True)
+			ref = subprocess.run(command("C scalar", kernel, n, PARITY_PASSES, True), capture_output=True, text=True, check=True, timeout=TIMEOUT_S)
 			want = [float(v) for v in ref.stdout.split()]
 			if len(want) != n:
 				raise ValueError(f"C scalar {kernel} {n}: {len(want)} lanes")
 			for c in contenders:
-				res = subprocess.run(command(c, kernel, n, PARITY_PASSES, True), stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=900)
+				res = subprocess.run(command(c, kernel, n, PARITY_PASSES, True), stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=TIMEOUT_S)
 				if res.returncode != 0:
 					raise RuntimeError((c, kernel, n, "full", res.returncode, res.stderr[-2000:]))
 				got = [float(v) for v in res.stdout.split()]
@@ -191,16 +370,61 @@ def main() -> None:
 				parity[f"{c}|{kernel}|{n}"] = "equal"
 				print(f"parity {c} {kernel} {n}: {n} lanes equal", flush=True)
 
-	# Pilot: size each cell's pass counts so the timed difference is about TARGET_NS.
+	# Pass counts: cells this run already settled, then seeds from an earlier run, then sizing.
+	# A seed is only a head start: one window under this run's settings confirms or resizes it.
+	counts_path = out / "COUNTS.json"
 	counts: dict = {}
+	seeds: dict = {}
+	if args.resume and counts_path.exists():
+		saved = json.loads(counts_path.read_text())
+		counts = {k: tuple(v) for k, v in saved["counts"].items()}
+		seeds = {k: tuple(v) for k, v in saved["seeds"].items()}
+	elif args.counts:
+		matrix = {f"{c}|{kernel}|{n}" for kernel in kernels for n in sizes for c in contenders}
+		seeds = {cell: v for cell, v in reusable_counts(json.loads(args.counts.read_text()), args.rev, versions).items() if cell in matrix}
+
+	def save_counts() -> None:
+		tmp = counts_path.with_suffix(".tmp")
+		tmp.write_text(json.dumps(dict(counts={k: list(v) for k, v in counts.items()}, seeds={k: list(v) for k, v in seeds.items()}), indent=1))
+		tmp.replace(counts_path)
+
+	save_counts()
+	print(f"pass counts: {len(counts)} settled, {len(seeds)} seeds", flush=True)
+	# Every output is checked against scalar C at the same pass count, so a contender whose
+	# passes cost almost nothing (a cached count) must not grow k past what that reference can
+	# run within MAX_RUN_NS. Scalar C is settled first; its 4k run bounds its per-pass cost.
+	ref_caps: dict = {}
+
+	def reference_cap(kernel: str, n: int) -> int:
+		if (kernel, n) not in ref_caps:
+			own = counts.get(f"C scalar|{kernel}|{n}")
+			hi = own[1] if own else 4 * max(1, PILOT // n)
+			t = run("C scalar", kernel, n, hi)
+			ref_caps[(kernel, n)] = max(1, int(MAX_RUN_NS * hi / (4 * max(t, 1))))
+		return ref_caps[(kernel, n)]
+
 	for kernel in kernels:
 		for n in sizes:
-			for c in contenders:
-				lo, hi = pilot_counts(n)
-				est = (run(c, kernel, n, hi) - run(c, kernel, n, lo)) / ((hi - lo) * n)
-				k = max(1, round(TARGET_NS / (3 * n * est))) if est > 0 else 4 * lo
-				counts[f"{c}|{kernel}|{n}"] = (k, 4 * k)
-				print(f"pilot {c} {kernel} {n}: {est:.3g} ns/element -> passes {k},{4 * k}", flush=True)
+			for c in sorted(contenders, key=lambda c: c != "C scalar"):
+				cell = f"{c}|{kernel}|{n}"
+				if cell in counts:
+					continue
+				timed = lambda k: window(lambda p: run(c, kernel, n, p), k)  # noqa: E731
+				k_max = None if c == "C scalar" else reference_cap(kernel, n)
+				if cell in seeds:
+					k = confirm_window(seeds[cell][0], timed, k_max)
+					how = f"seed {seeds[cell][0]}"
+				else:
+					lo, hi = pilot_counts(n)
+					t_lo, t_hi = run(c, kernel, n, lo), run(c, kernel, n, hi)
+					first = first_estimate(n, lo, hi, t_lo, t_hi)
+					k = size_window(first, timed, k_max)
+					how = f"first k {first}"
+				if k_max is not None and k >= k_max:
+					how += f", held at the scalar C reference cap {k_max}"
+				counts[cell] = (k, 4 * k)
+				save_counts()
+				print(f"pilot {c} {kernel} {n}: {how} -> passes {k},{4 * k}", flush=True)
 
 	cells = []
 	for kernel in kernels:
@@ -211,15 +435,34 @@ def main() -> None:
 				if n == FIRST_N:
 					cells.append((c, kernel, n, 1, "first"))
 
+	# Every timed process is appended as it ends. The round orders come from the seed alone,
+	# so a resumed run replays the same orders and skips what is already recorded.
+	samples_path = out / "SAMPLES.jsonl"
 	samples: dict = {}
+	done: set = set()
+	planned = {f"{c}|{kernel}|{n}|{purpose}": passes for c, kernel, n, passes, purpose in cells}
+	for row in read_journal(samples_path) if args.resume else []:
+		key = (row["cell"], row["round"])
+		if key in done:
+			raise SystemExit(f"{samples_path}: {key} recorded twice")
+		if planned.get(row["cell"]) != row["passes"] or not 0 <= row["round"] < args.rounds:
+			raise SystemExit(f"{samples_path}: {key} does not match this run's pass counts or rounds")
+		samples.setdefault(row["cell"], []).append(dict(round=row["round"], passes=row["passes"], ns=row["ns"]))
+		done.add(key)
 	rng = random.Random(args.seed)
-	for rnd in range(args.rounds):
-		order = cells[:]
-		rng.shuffle(order)
-		for i, (c, kernel, n, passes, purpose) in enumerate(order):
-			ns = run(c, kernel, n, passes)
-			samples.setdefault(f"{c}|{kernel}|{n}|{purpose}", []).append(dict(round=rnd, passes=passes, ns=ns))
-			print(f"round {rnd + 1}/{args.rounds} {i + 1}/{len(order)} {c} {kernel} {n} {passes} {ns / 1e6:.1f} ms", flush=True)
+	with samples_path.open("a") as log:
+		for rnd in range(args.rounds):
+			order = cells[:]
+			rng.shuffle(order)
+			for i, (c, kernel, n, passes, purpose) in enumerate(order):
+				cell = f"{c}|{kernel}|{n}|{purpose}"
+				if (cell, rnd) in done:
+					continue
+				ns = run(c, kernel, n, passes)
+				samples.setdefault(cell, []).append(dict(round=rnd, passes=passes, ns=ns))
+				log.write(json.dumps(dict(cell=cell, round=rnd, passes=passes, ns=ns)) + "\n")
+				log.flush()
+				print(f"round {rnd + 1}/{args.rounds} {i + 1}/{len(order)} {c} {kernel} {n} {passes} {ns / 1e6:.1f} ms", flush=True)
 
 	per_element: dict = {}
 	first: dict = {}
@@ -233,7 +476,7 @@ def main() -> None:
 				per_element[f"{c}|{kernel}|{n}"] = dict(median=statistics.median(slopes), slopes=slopes)
 				if n == FIRST_N:
 					first[f"{c}|{kernel}"] = statistics.median(s["ns"] for s in samples[f"{c}|{kernel}|{n}|first"]) / 1e6
-	result = dict(rev=args.rev, versions=versions, rounds=args.rounds, target_ns=TARGET_NS, pass_counts={k: list(v) for k, v in counts.items()}, kernels=kernels, sizes=sizes, contenders=contenders, per_element_ns=per_element, first_result_ms=first, full_output_parity=parity, samples_ns=samples)
+	result = dict(rev=args.rev, versions=versions, rounds=args.rounds, target_ns=TARGET_NS, pass_counts={k: list(v) for k, v in counts.items()}, count_seeds={k: list(v) for k, v in seeds.items()}, inputs=inputs, kernels=kernels, sizes=sizes, contenders=contenders, per_element_ns=per_element, first_result_ms=first, full_output_parity=parity, samples_ns=samples)
 	(out / "RESULT.json").write_text(json.dumps(result, indent=1))
 	(out / "REPORT.md").write_text(render(result))
 	print(out / "REPORT.md")
@@ -246,7 +489,7 @@ def render(r: dict) -> str:
 		"",
 		f"Host {r['versions']['host']}, CPU {r['versions']['cpu']}, every process pinned to that one CPU with library threads at 1. {r['versions']['rnx'].splitlines()[-1] if r['versions']['rnx'] else ''}. Python {r['versions']['python']}. {r['versions']['gcc']}.",
 		"",
-		"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot so the difference is about 0.6 s (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
+		"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot, repeated until one measured window differs by at least 0.3 s, so the difference is about 0.6 s (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
 		"",
 	]
 	for n in r["sizes"]:
