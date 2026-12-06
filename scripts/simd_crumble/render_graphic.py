@@ -4,7 +4,7 @@
 	python3 render_graphic.py REPORT.md OUT.png [PREVIOUS_REPORT.md]
 
 With a previous report, the middle tile shows rnx's largest speedup since that commit,
-over the primitive kernels at PRIMITIVE_SIZE elements and the fused pipeline at 10M rows.
+over the primitive kernels at PRIMITIVE_SIZE and CACHE_SIZE elements and the fused pipeline at 10M rows.
 
 The image draws only figures read from the report; nothing is typed in by hand.
 """
@@ -37,7 +37,7 @@ PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars
 # The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
 PRIMITIVE_SIZE = "10,000,000"
 PRIMITIVE_SHORT = "10M"
-ROUTES = "rnx runs every primitive kernel and the fused pipeline natively; AXPY's loop runs a proven scalar prefix (ADR 0410)."
+ROUTES = "All rnx kernels and the fused pipeline run natively; writes of 65,536+ elements run in 1,024-element tiles (ADR 0411)."
 # The in-cache gap line: every array fits in cache at this size.
 CACHE_SIZE = "1,000,000"
 CACHE_SHORT = "1M"
@@ -162,8 +162,10 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	if previous:
 		# The largest rnx speedup since the previous report: a primitive kernel or the fused pipeline.
 		pmd = previous.read_text()
-		old = primitive(pmd)["rnx"]
-		moves = [(old[i] / values["rnx"][i], f"rnx {k.upper() if k == 'axpy' else k}", old[i], values["rnx"][i], values["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
+		moves = []
+		for size, short in ((PRIMITIVE_SIZE, PRIMITIVE_SHORT), (CACHE_SIZE, CACHE_SHORT)):
+			old, new = primitive(pmd, size)["rnx"], primitive(md, size)
+			moves += [(old[i] / new["rnx"][i], f"{k.upper() if k == 'axpy' else k} at {short}", old[i], new["rnx"][i], new["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
 		moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
 		gain, what, before, after, numpy_v, unit = max(moves)
 		middle = (f"{gain:.1f}× faster" if gain < 10 else f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
