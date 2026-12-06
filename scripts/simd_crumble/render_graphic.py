@@ -37,7 +37,7 @@ PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars
 # The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
 PRIMITIVE_SIZE = "10,000,000"
 PRIMITIVE_SHORT = "10M"
-ROUTES = "All rnx kernels and the fused pipeline run natively; writes of 65,536+ elements run in 1,024-element tiles (ADR 0411)."
+ROUTES = "All rnx kernels and the fused pipeline run natively; a Boolean count reads a byte at a time (ADR 0412)."
 # The in-cache gap line: every array fits in cache at this size.
 CACHE_SIZE = "1,000,000"
 CACHE_SHORT = "1M"
@@ -199,7 +199,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		text(L + name_w + j * cw + 12, y0 + 23, k, 11, MUTED, weight="bold")
 	lo, hi = math.log10(1e-4), math.log10(1e3)
 	rh = 50
-	best = [min(values[c][j] for c in PRIMITIVE_ROWS) for j in range(len(KERNELS))]
+	# A nonpositive slope (a cached result) is drawn but cannot be the fastest.
+	best = [min((values[c][j] for c in PRIMITIVE_ROWS if values[c][j] > 0), default=None) for j in range(len(KERNELS))]
 	for i, c in enumerate(PRIMITIVE_ROWS):
 		y = y0 + 36 + i * rh
 		is_rnx = c.startswith("rnx")

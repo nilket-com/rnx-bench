@@ -3,7 +3,7 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
-![SIMD crumble on strix, rnx 4a5bbfea, one CPU, at 10M elements, where every array is larger than the cache. ADR 0411 runs native writes of 65,536 elements or more in 1,024-element tiles: at 1M elements axpy fell from 1.63 to 0.74 ns per element since dc5b3b7d, 2.2 times faster, and the in-cache row now reads 2.0 times scalar C for axpy, 4.3 for fused and 3.3 for cumsum. At 10M rnx leads the Python stack on axpy (1.30) and cumsum (1.41). In the filter, expression and sum pipeline at 10M rows with about half the rows kept, rnx's fused loop takes 4.46 ns per row; C with 1,024-row crumbs takes 1.54, polars lazy 1.66 and DuckDB 2.46. The fastest contender in each kernel is marked: numpy for dot, polars for sum and count, scalar C for cumsum and SIMD C for the rest. Full tables are in the linked report.](results/simd-crumble-2026-12-06-4a5bbfea.png)
+![SIMD crumble on strix, rnx b95c2d6b, one CPU, at 10M elements, where every array is larger than the cache. ADR 0412 counts a packed Boolean array a byte at a time: at 1M elements count fell from 1.28 to 0.088 ns per element since 4a5bbfea, 15 times faster, and the in-cache row now reads 0.5 times scalar C for count, 2.5 for axpy, 4.4 for fused and 3.3 for cumsum. At 10M rnx leads the Python stack on axpy (1.11) and cumsum (1.5); 10M cells are measured under a new 2-second pause and are not comparable with earlier runs. In the filter, expression and sum pipeline at 10M rows with about half the rows kept, rnx's fused loop takes 4.50 ns per row; C with 1,024-row crumbs takes 1.53, polars lazy 1.66 and DuckDB 2.45. The fastest contender in each kernel is marked: numpy for dot, polars for sum, pyarrow for count, and SIMD C for the rest; polars' cached count is shown as ≤0 and not marked. Full tables are in the linked report.](results/simd-crumble-2026-12-06-b95c2d6b.png)
 
 ## Current cross-runtime matrix
 
@@ -51,16 +51,16 @@ Previous snapshots: [November 19 source-to-completion report](results/source-to-
 
 Vector work across rnx, the Python data stack, DuckDB and C, measured apart from the matrix above (rnx ADR 0401). A crumb is the small, cache-resident batch of rows that moves through an arithmetic pipeline; the crumbler is the part of an engine that drives each primitive over one crumb at a time. It is a progress table: the same kernels at each published rnx commit, losing cells included.
 
-ns per element at 10M elements (arrays larger than the cache) on strix, rnx `4a5bbfea`, one CPU:
+ns per element at 10M elements (arrays larger than the cache) on strix, rnx `b95c2d6b`, one CPU:
 
 | | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 0.907 | 1.35 | 1.08 | 1.13 | 1.3 | 2.09 | 1.41 |
-| numpy | 0.323 | 0.456 | 0.0238 | 2.65 | 1.48 | 1.75 | 2.16 |
-| polars | 0.269 | 0.942 | ≤0 | 1.01 | 1.32 | 1.46 | 2.54 |
-| C SIMD-enabled | 0.303 | 0.505 | 0.178 | 0.323 | 0.599 | 0.758 | 0.722 |
+| rnx | 0.799 | 1.12 | 0.0886 | 0.989 | 1.11 | 1.93 | 1.5 |
+| numpy | 0.349 | 0.449 | 0.0245 | 2.57 | 1.47 | 1.77 | 2.09 |
+| polars | 0.245 | 0.976 | ≤0 | 0.905 | 1.34 | 1.47 | 2.24 |
+| C SIMD-enabled | 0.304 | 0.496 | 0.178 | 0.32 | 0.586 | 0.758 | 0.719 |
 
-rnx runs every primitive kernel and the fused pipeline natively. Since ADR 0411 a native write of 65,536 elements or more commits in 1,024-element tiles, so at 1M elements `axpy`, `fused` and `cumsum` fell from 1.63, 2.68 and 2.04 ns per element at `dc5b3b7d` to 0.739, 1.67 and 1.18; in cache rnx now takes 2.0 times scalar C on `axpy`, 4.3 on `fused` and 3.3 on `cumsum`. At 10M rnx leads the Python stack on `axpy` and `cumsum`; its 10M cells vary between runs (see the report). In the pipeline group (filter, expression, sum) at 10M rows and about 50% selected, rnx's fused loop took 4.46 ns per row; the SIMD-enabled C build took 1.54 with 1,024-row crumbs, 2.72 with a fused loop and 2.97 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-06-4a5bbfea.md) · [previous report, `dc5b3b7d`](results/simd-crumble-2026-12-06-dc5b3b7d.md) · [harness](scripts/simd_crumble/)
+rnx runs every primitive kernel and the fused pipeline natively. Since ADR 0412 a native conditional count over a packed `Bool` array counts a byte at a time, so `count` fell from 1.27 to between 0.088 and 0.095 ns per element at every size; in cache rnx now takes 0.50 times scalar C on `count`, 2.5 on `axpy`, 4.4 on `fused` and 3.3 on `cumsum`. At 10M rnx leads the Python stack on `axpy` and `cumsum`. From this run on, every process at 10M pauses 2 s first and each window spans at least its setup time, so 10M cells are not comparable with earlier runs, and their round spreads are still under investigation (see the report). In the pipeline group (filter, expression, sum) at 10M rows and about 50% selected, rnx's fused loop took 4.50 ns per row; the SIMD-enabled C build took 1.53 with 1,024-row crumbs, 2.71 with a fused loop and 2.96 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-06-b95c2d6b.md) · [previous report, `4a5bbfea`](results/simd-crumble-2026-12-06-4a5bbfea.md) · [harness](scripts/simd_crumble/)
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233
