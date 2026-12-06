@@ -1,0 +1,35 @@
+pub fn main(args) {
+	let xs = [];
+	let ys = [];
+	let ms = [];
+	let i = 0;
+	while i < 65536 {
+		let v = ((i * 37 % 64) as f64) * 0.25 - 8.0;
+		xs.push(v);
+		ys.push(((i * 11 % 32) as f64) * 0.5 - 8.0);
+		ms.push(v > 0.0);
+		i += 1;
+	}
+	let n = 65536;
+	let x = std::num::Array::from_f64_vec(xs);
+	let y = std::num::Array::from_f64_vec(ys);
+	let zs = [];
+	let k = 0;
+	while k < n {
+		zs.push(0.0);
+		k += 1;
+	}
+	let z = std::num::Array::from_f64_vec(zs);
+	let total = 0.0;
+	let pass = 0;
+	while pass < 2048 {
+		let j = 0;
+		while j < n {
+			z[j] = x[j] * y[j] + x[j];
+			j += 1;
+		}
+		total += z[pass % n];
+		pass += 1;
+	}
+	println!("{}", total);
+}
