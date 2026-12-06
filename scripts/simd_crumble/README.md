@@ -19,13 +19,17 @@ C SIMD (`-O3 -march=native -ffast-math`). Every process is pinned to one CPU
 with library threads at 1.
 
 Each cell is a fresh process taking a kernel, a length and a pass count. A pilot
-sizes the pass counts k and 4k so their difference is about 0.6 s; the time per
-element is the median over rounds of the slope between them, so startup,
-imports and input construction cancel, while a library's per-call cost stays in
-at small sizes. A one-pass run at 1M elements gives the time to first result,
-imports included. Every timed count, total or checksum must equal scalar C's at
-the same pass count, and a separate untimed control compares the complete output
-arrays of the array-writing kernels with scalar C.
+sizes the pass counts k and 4k so their difference is at least max(0.6 s, setup)
+under the 10 s per-process cap; the time per element is the median over rounds
+of the slope between them, so startup, imports and input construction cancel,
+while a library's per-call cost stays in at small sizes. Processes at 10,000,000
+elements or rows pause 2 s before launch so every contender runs in the same
+fast hardware-prefetcher state on strix's i9-14900K (see
+`results/simd-crumble-10m-variance-2026-12-06.md`). A one-pass run at 1M
+elements gives the time to first result, imports included. Every timed count,
+total or checksum must equal scalar C's at the same pass count, and a separate
+untimed control compares the complete output arrays of the array-writing kernels
+with scalar C.
 
     python3 run.py --rnx PATH/TO/release/rnx --rev FULL_SHA \
         --python VENV/bin/python --out NEW_DIR [--rounds 5]

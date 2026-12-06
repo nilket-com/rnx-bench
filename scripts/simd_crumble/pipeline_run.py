@@ -19,7 +19,17 @@ import tempfile
 import time
 from pathlib import Path
 
-from run import MAX_RUN_NS, TIMEOUT_S, first_estimate, size_window, window
+from run import (
+	COOLDOWN_MIN_N,
+	COOLDOWN_S,
+	MAX_RUN_NS,
+	TARGET_NS,
+	TIMEOUT_S,
+	first_estimate,
+	setup_ns,
+	size_window,
+	window,
+)
 
 HERE = Path(__file__).resolve().parent
 SIZES = [1_000_000, 10_000_000]
@@ -31,7 +41,6 @@ C_BUILDS = {
 }
 LIBRARIES = ["python", "numpy", "numexpr", "pyarrow", "pandas", "polars-eager", "polars-lazy", "polars-streaming", "duckdb"]
 PILOT = 2**20
-TARGET_NS = 600e6
 
 RUNE_FUNCTIONS = """fn mix(i) {
 	let h1 = (i * 1597334677) % 2147483648;
@@ -258,6 +267,8 @@ def main() -> None:
 	def run(c: str, t: int, n: int, passes: int) -> int:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, t, n, passes)
+			if n >= COOLDOWN_MIN_N and COOLDOWN_S > 0:
+				time.sleep(COOLDOWN_S)
 			start = time.perf_counter_ns()
 			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
@@ -318,28 +329,58 @@ def main() -> None:
 			print(f"round {rnd + 1}/{args.rounds} {i + 1}/{len(order)} {c} t={t} {n} {passes} {ns / 1e6:.1f} ms", flush=True)
 
 	per_row: dict = {}
+	windows: dict = {}
 	for t in THRESHOLDS:
 		for n in sizes:
 			for c in contenders:
-				lo, hi = counts[f"{c}|{t}|{n}"]
-				a = {s["round"]: s["ns"] for s in samples[f"{c}|{t}|{n}|k"]}
-				b = {s["round"]: s["ns"] for s in samples[f"{c}|{t}|{n}|4k"]}
-				slopes = [(b[r] - a[r]) / ((hi - lo) * n) for r in sorted(a)]
-				per_row[f"{c}|{t}|{n}"] = dict(median=statistics.median(slopes), slopes=slopes)
-	result = dict(rev=args.rev, versions=versions, rounds=args.rounds, target_ns=TARGET_NS, thresholds=THRESHOLDS, sizes=sizes, contenders=contenders, pass_counts={k: list(v) for k, v in counts.items()}, c_scratch_bytes=scratch_bytes, per_row_ns=per_row, samples_ns=samples)
-	(out / "RESULT.json").write_text(json.dumps(result, indent=1))
+				cell = f"{c}|{t}|{n}"
+				lo, hi = counts[cell]
+				a = {s["round"]: s["ns"] for s in samples[f"{cell}|k"]}
+				b = {s["round"]: s["ns"] for s in samples[f"{cell}|4k"]}
+				rounds = sorted(a)
+				diffs = [b[r] - a[r] for r in rounds]
+				setups = [setup_ns(lo, hi, a[r], b[r]) for r in rounds]
+				slopes = [d / ((hi - lo) * n) for d in diffs]
+				per_row[cell] = dict(median=statistics.median(slopes), slopes=slopes)
+				windows[cell] = {
+					"k": lo,
+					"4k": hi,
+					"setup_ns": statistics.median(setups),
+					"delta_ns": statistics.median(diffs),
+				}
+	result = dict(
+		rev=args.rev,
+		versions=versions,
+		rounds=args.rounds,
+		target_ns=TARGET_NS,
+		cooldown_s=COOLDOWN_S,
+		cooldown_min_n=COOLDOWN_MIN_N,
+		thresholds=THRESHOLDS,
+		sizes=sizes,
+		contenders=contenders,
+		pass_counts={k: list(v) for k, v in counts.items()},
+		windows=windows,
+		c_scratch_bytes=scratch_bytes,
+		per_row_ns=per_row,
+		samples_ns=samples,
+	)
+	(out / "RESULT.json").write_text(json.dumps(result, indent="\t"))
 	(out / "REPORT.md").write_text(render(result))
 	print(out / "REPORT.md")
 
 
 def render(r: dict) -> str:
 	sel = {5: "about 5% selected", 50: "about 50% selected"}
+	cooldown_s = r.get("cooldown_s", COOLDOWN_S)
+	cooldown_min_n = r.get("cooldown_min_n", COOLDOWN_MIN_N)
 	lines = [
 		f"# SIMD crumble pipeline · rnx `{r['rev'][:8]}`",
 		"",
 		f"Host {r['versions']['host']}, CPU {r['versions']['cpu']}, every process pinned to that one CPU with library threads at 1. {r['versions']['rnx'].splitlines()[-1] if r['versions']['rnx'] else ''}. Python {r['versions']['python']}. {r['versions']['gcc']}.",
 		"",
-		"Workload: over the rows with `s < T`, count them and sum `x*y + 0.5*x - y`, on hashed, non-periodic inputs. Values are **ns per input row**, the median over rounds of the slope between pass counts k and 4k in the same round. Every count and total equals scalar C's fused loop.",
+		f"Workload: over the rows with `s < T`, count them and sum `x*y + 0.5*x - y`, on hashed, non-periodic inputs. Values are **ns per input row**, the median over rounds of the slope between pass counts k and 4k in the same round, with k sized per cell until one measured window differs by at least max({r['target_ns'] / 1e9:g} s, setup) under the {MAX_RUN_NS / 1e9:g} s per-process cap. Every count and total equals scalar C's fused loop.",
+		"",
+		f"Every process at {cooldown_min_n:,} rows or more pauses {cooldown_s:g} s before launch, for every contender alike. On strix's i9-14900K, back-to-back processes that stream beyond L3 otherwise fall into a slower hardware-prefetcher state in some runs and not others (`results/simd-crumble-10m-variance-2026-12-06.md`), so cells at these sizes are measured in the fast state and are not comparable to the 10M cells of earlier crumbles.",
 		"",
 		"Strategies: `element` calls separate primitives one row at a time; `crumbN` runs a selection vector and three intermediates through the primitives N rows at a time; `column` runs them over the whole column; `fused` is one loop with no intermediates. The six C strategies of one build share its compiler settings; compare strategies within a build. These are complete-strategy timings and do not isolate branch or gather costs. numpy, pyarrow, pandas, polars and DuckDB filter before the arithmetic; numexpr is the masked-expression comparator, `sum(where(s < t, x*y + 0.5*x - y, 0.0))`, so its result parity does not show that rejected rows skip the arithmetic.",
 		"",

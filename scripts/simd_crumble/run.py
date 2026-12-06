@@ -36,6 +36,8 @@ TARGET_NS = 600e6
 REFINE_STEPS = 6
 MAX_STEP = 16
 MAX_RUN_NS = 10e9
+COOLDOWN_S = 2.0
+COOLDOWN_MIN_N = 10_000_000
 TIMEOUT_S = 900
 FIRST_N = 1_000_000
 PYTHON_STACK = {"numpy", "pyarrow", "pandas", "polars", "Python"}
@@ -92,24 +94,49 @@ def pilot_counts(n: int) -> tuple[int, int]:
 	return k, 4 * k
 
 
+def setup_ns(lo: int, hi: int, t_lo: int, t_hi: int) -> float:
+	"""Linear-intercept startup and input-construction time from a lo/hi pair."""
+	if hi <= lo:
+		return 0.0
+	return max(0.0, (hi * t_lo - lo * t_hi) / (hi - lo))
+
+
+def window_goal_ns(setup: float) -> float:
+	"""Minimum k-to-4k window difference: at least TARGET_NS and at least setup."""
+	return max(TARGET_NS, setup)
+
+
 def size_window(k: int, window, k_max: int | None = None) -> int:
-	"""Grow k until one measured k-to-4k window differs by at least half the target.
+	"""Grow k until one measured k-to-4k window differs by at least max(TARGET_NS, setup).
 
 	A single pilot sample can be inflated by one slow process, which leaves a window of a few
-	milliseconds that timer and startup noise then dominate. window(k) runs k and 4k passes once
-	and returns (4k time - k time, 4k time). Cells whose cost stays near zero (a cached count)
-	stop after REFINE_STEPS. A noisy or nonpositive difference can never grow the next 4k run past
-	MAX_RUN_NS: the 4k run's whole time bounds its per-pass cost from above. k never exceeds
-	k_max, the most passes the scalar C reference can run at the same count within MAX_RUN_NS.
+	milliseconds that timer and startup noise then dominate; a large setup time (such as input
+	construction at 10M elements) also amplifies startup jitter unless the measured difference is
+	at least as large as setup. window(k) runs k and 4k passes once and returns
+	(4k time - k time, 4k time, estimated setup). Cells whose cost stays near zero (a cached
+	count) stop after REFINE_STEPS. A noisy or nonpositive difference can never grow the next 4k
+	run past MAX_RUN_NS: when d < TARGET_NS / 4, the 4k run's whole time bounds its per-pass cost
+	from above; once d is above that floor, the work term (4/3)*d scales with k while setup stays
+	fixed, capped at 0.9 * MAX_RUN_NS. k never exceeds k_max, the most passes the scalar C
+	reference can run at the same count within MAX_RUN_NS.
 	"""
 	if k_max is not None:
 		k = min(k, k_max)
 	for _ in range(REFINE_STEPS):
-		d, total = window(k)
-		if d >= TARGET_NS / 2 or (k_max is not None and k >= k_max):
+		d, total, setup = window(k)
+		goal = window_goal_ns(setup)
+		if d >= goal or total >= MAX_RUN_NS or (k_max is not None and k >= k_max):
 			break
-		step = TARGET_NS / d if d > 0 else MAX_STEP
-		step = min(MAX_STEP, max(2.0, step), MAX_RUN_NS / max(total, 1))
+		if d > 0:
+			step = max(1.15 if d >= goal / 2 else 2.0, 1.15 * goal / d)
+		else:
+			step = MAX_STEP
+		if d >= TARGET_NS / 4:
+			work_4k = max(4.0 * d / 3.0, 1.0)
+			cap_step = (0.9 * MAX_RUN_NS - setup) / work_4k
+		else:
+			cap_step = MAX_RUN_NS / max(total, 1)
+		step = min(MAX_STEP, step, cap_step)
 		if step <= 1:
 			break
 		k = max(k + 1, round(k * step))
@@ -118,20 +145,23 @@ def size_window(k: int, window, k_max: int | None = None) -> int:
 	return k
 
 
-def window(timed, k: int) -> tuple[int, int]:
-	"""Time k and 4k passes once each; return the difference and the 4k time."""
+def window(timed, k: int) -> tuple[int, int, float]:
+	"""Time k and 4k passes once each; return (4k - k, 4k time, estimated setup)."""
 	lo, hi = timed(k), timed(4 * k)
-	return hi - lo, hi
+	return hi - lo, hi, setup_ns(k, 4 * k, lo, hi)
 
 
 def first_estimate(n: int, lo: int, hi: int, t_lo: int, t_hi: int) -> int:
 	"""The first k from the pilot launches, capped so its 4k run stays within MAX_RUN_NS.
 
-	A noisy pilot difference near zero would otherwise ask for an enormous k. The whole hi-pass
-	time includes startup, so t_hi / hi bounds the per-pass cost from above and the cap is safe.
+	Targets max(TARGET_NS, setup) with a small margin so one measured window usually settles the
+	cell. A noisy pilot difference near zero would otherwise ask for an enormous k; the whole
+	hi-pass time includes startup, so t_hi / hi bounds per-pass cost from above and the cap is
+	safe.
 	"""
 	est = (t_hi - t_lo) / ((hi - lo) * n)
-	k = max(1, round(TARGET_NS / (3 * n * est))) if est > 0 else 4 * lo
+	goal = window_goal_ns(setup_ns(lo, hi, t_lo, t_hi))
+	k = max(1, round(1.15 * goal / (3 * n * est))) if est > 0 else 4 * lo
 	cap = max(1, int(MAX_RUN_NS * hi / (4 * max(t_hi, 1))))
 	return min(k, cap)
 
@@ -145,11 +175,11 @@ def confirm_window(k: int, window, k_max: int | None = None) -> int:
 	if k_max is not None:
 		k = min(k, k_max)
 	for _ in range(REFINE_STEPS):
-		d, total = window(k)
+		d, total, setup = window(k)
 		if total <= MAX_RUN_NS:
 			break
 		k = max(1, int(k * MAX_RUN_NS / (1.25 * total)))
-	if total <= MAX_RUN_NS and (d >= TARGET_NS / 2 or (k_max is not None and k >= k_max)):
+	if total <= MAX_RUN_NS and (d >= window_goal_ns(setup) or (k_max is not None and k >= k_max)):
 		return k
 	return size_window(k, window, k_max)
 
@@ -183,8 +213,9 @@ def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
 
 	Only the same host qualifies. A contender keeps its counts while its program is unchanged:
 	rnx and rnx native off at the same revision, the Python stack at the same versions, C at the
-	same gcc. A cell whose earlier window was short (median 4k - k below a quarter of the target)
-	or long (any 4k run beyond MAX_RUN_NS) is sized again.
+	same gcc. Cells at COOLDOWN_MIN_N or above require matching cooldown settings. A cell whose
+	earlier window was short (median 4k - k below max(TARGET_NS, median setup)) or long (any 4k
+	run beyond MAX_RUN_NS) is sized again.
 	"""
 	old = prev.get("versions", {})
 	if old.get("host") != versions["host"]:
@@ -194,17 +225,22 @@ def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
 		"python": old.get("python") == versions["python"],
 		"gcc": old.get("gcc") == versions["gcc"],
 	}
+	same_cooldown = prev.get("cooldown_s") == COOLDOWN_S and prev.get("cooldown_min_n") == COOLDOWN_MIN_N
 	samples = prev.get("samples_ns", {})
 	kept = {}
 	for cell, (lo, hi) in prev.get("pass_counts", {}).items():
-		c = cell.split("|")[0]
+		parts = cell.split("|")
+		c, n = parts[0], int(parts[2])
 		group = "rnx" if c.startswith("rnx") else "python" if c in PYTHON_STACK else "gcc" if c in C_CONTENDERS else None
 		if group is None or not same[group]:
+			continue
+		if n >= COOLDOWN_MIN_N and not same_cooldown:
 			continue
 		a = {s["round"]: s["ns"] for s in samples.get(f"{cell}|k", [])}
 		b = {s["round"]: s["ns"] for s in samples.get(f"{cell}|4k", [])}
 		diffs = [b[r] - a[r] for r in a if r in b]
-		if not diffs or statistics.median(diffs) < TARGET_NS / 4 or max(b.values()) > MAX_RUN_NS:
+		setups = [setup_ns(lo, hi, a[r], b[r]) for r in a if r in b]
+		if not diffs or statistics.median(diffs) < window_goal_ns(statistics.median(setups)) or max(b.values()) > MAX_RUN_NS:
 			continue
 		kept[cell] = (lo, hi)
 	return kept
@@ -323,13 +359,25 @@ def main() -> None:
 		("rnx", Path(rnx)),
 		("python", Path(py).resolve()),
 	]}
-	meta = dict(rev=args.rev, rnx=rnx, inputs=inputs, versions=versions, kernels=kernels, sizes=sizes, contenders=contenders, rounds=args.rounds, seed=args.seed)
+	meta = dict(
+		rev=args.rev,
+		rnx=rnx,
+		inputs=inputs,
+		versions=versions,
+		kernels=kernels,
+		sizes=sizes,
+		contenders=contenders,
+		rounds=args.rounds,
+		seed=args.seed,
+		cooldown_s=COOLDOWN_S,
+		cooldown_min_n=COOLDOWN_MIN_N,
+	)
 	meta_path = out / "RUN.json"
 	if args.resume and meta_path.exists():
 		if json.loads(meta_path.read_text()) != meta:
 			raise SystemExit(f"{meta_path} describes a different run; refusing to resume")
 	else:
-		meta_path.write_text(json.dumps(meta, indent=1))
+		meta_path.write_text(json.dumps(meta, indent="\t"))
 	bins = build_c(out)
 	command = commander(out, bins, rnx, py)
 	expected: dict = {}
@@ -337,6 +385,8 @@ def main() -> None:
 	def run(c: str, kernel: str, n: int, passes: int) -> int:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, kernel, n, passes)
+			if n >= COOLDOWN_MIN_N and COOLDOWN_S > 0:
+				time.sleep(COOLDOWN_S)
 			start = time.perf_counter_ns()
 			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
@@ -385,7 +435,7 @@ def main() -> None:
 
 	def save_counts() -> None:
 		tmp = counts_path.with_suffix(".tmp")
-		tmp.write_text(json.dumps(dict(counts={k: list(v) for k, v in counts.items()}, seeds={k: list(v) for k, v in seeds.items()}), indent=1))
+		tmp.write_text(json.dumps(dict(counts={k: list(v) for k, v in counts.items()}, seeds={k: list(v) for k, v in seeds.items()}), indent="\t"))
 		tmp.replace(counts_path)
 
 	save_counts()
@@ -465,31 +515,64 @@ def main() -> None:
 				print(f"round {rnd + 1}/{args.rounds} {i + 1}/{len(order)} {c} {kernel} {n} {passes} {ns / 1e6:.1f} ms", flush=True)
 
 	per_element: dict = {}
+	windows: dict = {}
 	first: dict = {}
 	for c in contenders:
 		for kernel in kernels:
 			for n in sizes:
-				lo, hi = counts[f"{c}|{kernel}|{n}"]
-				a = {s["round"]: s["ns"] for s in samples[f"{c}|{kernel}|{n}|k"]}
-				b = {s["round"]: s["ns"] for s in samples[f"{c}|{kernel}|{n}|4k"]}
-				slopes = [(b[r] - a[r]) / ((hi - lo) * n) for r in sorted(a)]
-				per_element[f"{c}|{kernel}|{n}"] = dict(median=statistics.median(slopes), slopes=slopes)
+				cell = f"{c}|{kernel}|{n}"
+				lo, hi = counts[cell]
+				a = {s["round"]: s["ns"] for s in samples[f"{cell}|k"]}
+				b = {s["round"]: s["ns"] for s in samples[f"{cell}|4k"]}
+				rounds = sorted(a)
+				diffs = [b[r] - a[r] for r in rounds]
+				setups = [setup_ns(lo, hi, a[r], b[r]) for r in rounds]
+				slopes = [d / ((hi - lo) * n) for d in diffs]
+				per_element[cell] = dict(median=statistics.median(slopes), slopes=slopes)
+				windows[cell] = {
+					"k": lo,
+					"4k": hi,
+					"setup_ns": statistics.median(setups),
+					"delta_ns": statistics.median(diffs),
+				}
 				if n == FIRST_N:
-					first[f"{c}|{kernel}"] = statistics.median(s["ns"] for s in samples[f"{c}|{kernel}|{n}|first"]) / 1e6
-	result = dict(rev=args.rev, versions=versions, rounds=args.rounds, target_ns=TARGET_NS, pass_counts={k: list(v) for k, v in counts.items()}, count_seeds={k: list(v) for k, v in seeds.items()}, inputs=inputs, kernels=kernels, sizes=sizes, contenders=contenders, per_element_ns=per_element, first_result_ms=first, full_output_parity=parity, samples_ns=samples)
-	(out / "RESULT.json").write_text(json.dumps(result, indent=1))
+					first[f"{c}|{kernel}"] = statistics.median(s["ns"] for s in samples[f"{cell}|first"]) / 1e6
+	result = dict(
+		rev=args.rev,
+		versions=versions,
+		rounds=args.rounds,
+		target_ns=TARGET_NS,
+		cooldown_s=COOLDOWN_S,
+		cooldown_min_n=COOLDOWN_MIN_N,
+		pass_counts={k: list(v) for k, v in counts.items()},
+		windows=windows,
+		count_seeds={k: list(v) for k, v in seeds.items()},
+		inputs=inputs,
+		kernels=kernels,
+		sizes=sizes,
+		contenders=contenders,
+		per_element_ns=per_element,
+		first_result_ms=first,
+		full_output_parity=parity,
+		samples_ns=samples,
+	)
+	(out / "RESULT.json").write_text(json.dumps(result, indent="\t"))
 	(out / "REPORT.md").write_text(render(result))
 	print(out / "REPORT.md")
 
 
 def render(r: dict) -> str:
 	ks, cs = r["kernels"], r["contenders"]
+	cooldown_s = r.get("cooldown_s", COOLDOWN_S)
+	cooldown_min_n = r.get("cooldown_min_n", COOLDOWN_MIN_N)
 	lines = [
 		f"# SIMD crumble · rnx `{r['rev'][:8]}`",
 		"",
 		f"Host {r['versions']['host']}, CPU {r['versions']['cpu']}, every process pinned to that one CPU with library threads at 1. {r['versions']['rnx'].splitlines()[-1] if r['versions']['rnx'] else ''}. Python {r['versions']['python']}. {r['versions']['gcc']}.",
 		"",
-		"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot, repeated until one measured window differs by at least 0.3 s, so the difference is about 0.6 s (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
+		f"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot and refined until one measured window differs by at least max({r['target_ns'] / 1e9:g} s, setup) under the {MAX_RUN_NS / 1e9:g} s per-process cap (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
+		"",
+		f"Every process at {cooldown_min_n:,} elements or more pauses {cooldown_s:g} s before launch, for every contender alike. On strix's i9-14900K, back-to-back processes that stream beyond L3 otherwise fall into a slower hardware-prefetcher state in some runs and not others (`results/simd-crumble-10m-variance-2026-12-06.md`), so cells at these sizes are measured in the fast state and are not comparable to the 10M cells of earlier crumbles.",
 		"",
 	]
 	for n in r["sizes"]:
