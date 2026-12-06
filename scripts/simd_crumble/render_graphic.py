@@ -37,7 +37,10 @@ PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars
 # The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
 PRIMITIVE_SIZE = "10,000,000"
 PRIMITIVE_SHORT = "10M"
-ROUTES = "rnx runs every primitive kernel and the fused pipeline natively; writes over 8 MiB commit in 1,024-element tiles (ADR 0408)."
+ROUTES = "rnx runs every primitive kernel and the fused pipeline natively; AXPY's loop runs a proven scalar prefix (ADR 0410)."
+# The in-cache gap line: every array fits in cache at this size.
+CACHE_SIZE = "1,000,000"
+CACHE_SHORT = "1M"
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",
@@ -92,8 +95,8 @@ def fmt(v: float) -> str:
 	return f"{v:.4f}"
 
 
-def primitive(md: str) -> dict[str, list[float]]:
-	prim = table_after(md, f"### {PRIMITIVE_SIZE} elements")
+def primitive(md: str, size: str = PRIMITIVE_SIZE) -> dict[str, list[float]]:
+	prim = table_after(md, f"### {size} elements")
 	header, body = prim[0], {r[0]: r[1:] for r in prim[1:]}
 	idx = [header.index(k) - 1 for k in KERNELS]
 	return {c: [number(body[c][i]) for i in idx] for c in PRIMITIVE_ROWS}
@@ -163,7 +166,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		moves = [(old[i] / values["rnx"][i], f"rnx {k.upper() if k == 'axpy' else k}", old[i], values["rnx"][i], values["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
 		moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
 		gain, what, before, after, numpy_v, unit = max(moves)
-		middle = (f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
+		middle = (f"{gain:.1f}× faster" if gain < 10 else f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
 	else:
 		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
 	tiles = [
@@ -215,6 +218,14 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo))) if v > 0 else 0.02
 			rect(x, y + 34, full * frac, 4, ACCENT if c == "rnx" else NEUTRAL, radius=2, z=2)
 	tb = y0 + 36 + len(PRIMITIVE_ROWS) * rh
+	# In-cache gap: rnx over scalar C at CACHE_SIZE elements, under each kernel column.
+	cache = primitive(md, CACHE_SIZE)
+	rect(L, tb, R - L, 40, PANEL)
+	text(L + 14, tb + 17, f"in cache, {CACHE_SHORT}", 10.5, MUTED, weight="bold")
+	text(L + 14, tb + 33, "rnx ÷ scalar C", 10.5, MUTED)
+	for j, (r, c) in enumerate(zip(cache["rnx"], cache["C scalar"])):
+		text(L + name_w + j * cw + 12, tb + 26, f"{r / c:.1f}×", 12, INK, family=MONO, weight="bold")
+	tb += 40
 	text(L, tb + 22, ROUTES, 10.5, MUTED)
 
 	# Pipeline bars.
