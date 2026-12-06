@@ -20,8 +20,6 @@ import time
 from pathlib import Path
 
 from run import (
-	COOLDOWN_MIN_N,
-	COOLDOWN_S,
 	MAX_RUN_NS,
 	TARGET_NS,
 	TIMEOUT_S,
@@ -267,8 +265,6 @@ def main() -> None:
 	def run(c: str, t: int, n: int, passes: int) -> int:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, t, n, passes)
-			if n >= COOLDOWN_MIN_N and COOLDOWN_S > 0:
-				time.sleep(COOLDOWN_S)
 			start = time.perf_counter_ns()
 			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
@@ -353,8 +349,6 @@ def main() -> None:
 		versions=versions,
 		rounds=args.rounds,
 		target_ns=TARGET_NS,
-		cooldown_s=COOLDOWN_S,
-		cooldown_min_n=COOLDOWN_MIN_N,
 		thresholds=THRESHOLDS,
 		sizes=sizes,
 		contenders=contenders,
@@ -371,8 +365,6 @@ def main() -> None:
 
 def render(r: dict) -> str:
 	sel = {5: "about 5% selected", 50: "about 50% selected"}
-	cooldown_s = r.get("cooldown_s", COOLDOWN_S)
-	cooldown_min_n = r.get("cooldown_min_n", COOLDOWN_MIN_N)
 	lines = [
 		f"# SIMD crumble pipeline · rnx `{r['rev'][:8]}`",
 		"",
@@ -380,7 +372,7 @@ def render(r: dict) -> str:
 		"",
 		f"Workload: over the rows with `s < T`, count them and sum `x*y + 0.5*x - y`, on hashed, non-periodic inputs. Values are **ns per input row**, the median over rounds of the slope between pass counts k and 4k in the same round, with k sized per cell until one measured window differs by at least max({r['target_ns'] / 1e9:g} s, setup) under the {MAX_RUN_NS / 1e9:g} s per-process cap. Every count and total equals scalar C's fused loop.",
 		"",
-		f"Every process at {cooldown_min_n:,} rows or more pauses {cooldown_s:g} s before launch, for every contender alike. On strix's i9-14900K, back-to-back processes that stream beyond L3 otherwise fall into a slower hardware-prefetcher state in some runs and not others (`results/simd-crumble-10m-variance-2026-12-06.md`). The pause is meant to give every contender the fast state; within this harness it narrowed some 10M spreads and widened others, so compare 10M cells with care, and not with the 10M cells of earlier crumbles.",
+		"At 10,000,000 rows strix's hardware prefetcher is bimodal from run to run (`results/simd-crumble-10m-variance-2026-12-06.md`), so 10M cells carry more round-to-round spread than smaller sizes, and windows are sized to at least each cell's setup time to keep that spread from being amplified.",
 		"",
 		"Strategies: `element` calls separate primitives one row at a time; `crumbN` runs a selection vector and three intermediates through the primitives N rows at a time; `column` runs them over the whole column; `fused` is one loop with no intermediates. The six C strategies of one build share its compiler settings; compare strategies within a build. These are complete-strategy timings and do not isolate branch or gather costs. numpy, pyarrow, pandas, polars and DuckDB filter before the arithmetic; numexpr is the masked-expression comparator, `sum(where(s < t, x*y + 0.5*x - y, 0.0))`, so its result parity does not show that rejected rows skip the arithmetic.",
 		"",

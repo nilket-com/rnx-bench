@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for SIMD crumble window sizing, cooldown metadata, and report text."""
+"""Unit tests for SIMD crumble window sizing and report text."""
 import sys
 import unittest
 from pathlib import Path
@@ -61,13 +61,11 @@ class WindowSizingTest(unittest.TestCase):
 		self.assertGreaterEqual(d, run.window_goal_ns(setup))
 		self.assertLessEqual(total, run.MAX_RUN_NS)
 
-	def test_reusable_counts_rejects_old_10m_or_short_window(self):
+	def test_reusable_counts_rejects_short_window(self):
 		versions = {"host": "strix", "rnx": "r1", "python": "p1", "gcc": "g1"}
 		prev = {
 			"rev": "abc",
 			"versions": versions,
-			"cooldown_s": run.COOLDOWN_S,
-			"cooldown_min_n": run.COOLDOWN_MIN_N,
 			"pass_counts": {
 				"rnx|sum|1000000": [200, 800],
 				"rnx|sum|10000000": [18, 72],
@@ -87,19 +85,11 @@ class WindowSizingTest(unittest.TestCase):
 		self.assertNotIn("rnx|sum|10000000", kept)
 		self.assertIn("C scalar|sum|10000000", kept)
 
-		old = dict(prev)
-		old.pop("cooldown_s")
-		kept_old = run.reusable_counts(old, "abc", versions)
-		self.assertIn("rnx|sum|1000000", kept_old)
-		self.assertNotIn("C scalar|sum|10000000", kept_old)
-
-	def test_render_mentions_cooldown_and_write_up(self):
+	def test_render_mentions_bimodal_prefetcher_and_write_up(self):
 		r = {
 			"rev": "4a5bbfea00000000",
 			"versions": {"host": "strix", "cpu": 4, "rnx": "rune 0.15", "python": "3.14", "gcc": "gcc 15"},
 			"target_ns": run.TARGET_NS,
-			"cooldown_s": run.COOLDOWN_S,
-			"cooldown_min_n": run.COOLDOWN_MIN_N,
 			"kernels": ["sum"],
 			"sizes": [10_000_000],
 			"contenders": ["rnx"],
@@ -108,16 +98,15 @@ class WindowSizingTest(unittest.TestCase):
 			"full_output_parity": {},
 		}
 		md = run.render(r)
-		self.assertIn("10,000,000 elements or more pauses 2 s", md)
+		self.assertIn("10,000,000 elements strix's hardware prefetcher is bimodal", md)
 		self.assertIn("simd-crumble-10m-variance-2026-12-06.md", md)
 		self.assertIn("max(0.6 s, setup)", md)
+		self.assertNotIn("pauses", md)
 
 		pr = {
 			"rev": "4a5bbfea00000000",
 			"versions": {"host": "strix", "cpu": 4, "rnx": "rune 0.15", "python": "3.14", "gcc": "gcc 15"},
 			"target_ns": run.TARGET_NS,
-			"cooldown_s": run.COOLDOWN_S,
-			"cooldown_min_n": run.COOLDOWN_MIN_N,
 			"thresholds": [5],
 			"sizes": [10_000_000],
 			"contenders": ["C scalar fused"],
@@ -125,9 +114,10 @@ class WindowSizingTest(unittest.TestCase):
 			"c_scratch_bytes": {},
 		}
 		pmd = pipeline_run.render(pr)
-		self.assertIn("10,000,000 rows or more pauses 2 s", pmd)
+		self.assertIn("10,000,000 rows strix's hardware prefetcher is bimodal", pmd)
 		self.assertIn("simd-crumble-10m-variance-2026-12-06.md", pmd)
 		self.assertIn("max(0.6 s, setup)", pmd)
+		self.assertNotIn("pauses", pmd)
 
 
 if __name__ == "__main__":

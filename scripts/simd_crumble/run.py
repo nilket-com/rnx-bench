@@ -36,8 +36,6 @@ TARGET_NS = 600e6
 REFINE_STEPS = 6
 MAX_STEP = 16
 MAX_RUN_NS = 10e9
-COOLDOWN_S = 2.0
-COOLDOWN_MIN_N = 10_000_000
 TIMEOUT_S = 900
 FIRST_N = 1_000_000
 PYTHON_STACK = {"numpy", "pyarrow", "pandas", "polars", "Python"}
@@ -213,9 +211,8 @@ def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
 
 	Only the same host qualifies. A contender keeps its counts while its program is unchanged:
 	rnx and rnx native off at the same revision, the Python stack at the same versions, C at the
-	same gcc. Cells at COOLDOWN_MIN_N or above require matching cooldown settings. A cell whose
-	earlier window was short (median 4k - k below max(TARGET_NS, median setup)) or long (any 4k
-	run beyond MAX_RUN_NS) is sized again.
+	same gcc. A cell whose earlier window was short (median 4k - k below max(TARGET_NS, median
+	setup)) or long (any 4k run beyond MAX_RUN_NS) is sized again.
 	"""
 	old = prev.get("versions", {})
 	if old.get("host") != versions["host"]:
@@ -225,16 +222,12 @@ def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
 		"python": old.get("python") == versions["python"],
 		"gcc": old.get("gcc") == versions["gcc"],
 	}
-	same_cooldown = prev.get("cooldown_s") == COOLDOWN_S and prev.get("cooldown_min_n") == COOLDOWN_MIN_N
 	samples = prev.get("samples_ns", {})
 	kept = {}
 	for cell, (lo, hi) in prev.get("pass_counts", {}).items():
-		parts = cell.split("|")
-		c, n = parts[0], int(parts[2])
+		c = cell.split("|")[0]
 		group = "rnx" if c.startswith("rnx") else "python" if c in PYTHON_STACK else "gcc" if c in C_CONTENDERS else None
 		if group is None or not same[group]:
-			continue
-		if n >= COOLDOWN_MIN_N and not same_cooldown:
 			continue
 		a = {s["round"]: s["ns"] for s in samples.get(f"{cell}|k", [])}
 		b = {s["round"]: s["ns"] for s in samples.get(f"{cell}|4k", [])}
@@ -369,8 +362,6 @@ def main() -> None:
 		contenders=contenders,
 		rounds=args.rounds,
 		seed=args.seed,
-		cooldown_s=COOLDOWN_S,
-		cooldown_min_n=COOLDOWN_MIN_N,
 	)
 	meta_path = out / "RUN.json"
 	if args.resume and meta_path.exists():
@@ -385,8 +376,6 @@ def main() -> None:
 	def run(c: str, kernel: str, n: int, passes: int) -> int:
 		with tempfile.TemporaryDirectory(dir=out) as scratch:
 			cmd = command(c, kernel, n, passes)
-			if n >= COOLDOWN_MIN_N and COOLDOWN_S > 0:
-				time.sleep(COOLDOWN_S)
 			start = time.perf_counter_ns()
 			res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=dict(env, TMPDIR=scratch), timeout=TIMEOUT_S)
 			ns = time.perf_counter_ns() - start
@@ -542,8 +531,6 @@ def main() -> None:
 		versions=versions,
 		rounds=args.rounds,
 		target_ns=TARGET_NS,
-		cooldown_s=COOLDOWN_S,
-		cooldown_min_n=COOLDOWN_MIN_N,
 		pass_counts={k: list(v) for k, v in counts.items()},
 		windows=windows,
 		count_seeds={k: list(v) for k, v in seeds.items()},
@@ -563,8 +550,6 @@ def main() -> None:
 
 def render(r: dict) -> str:
 	ks, cs = r["kernels"], r["contenders"]
-	cooldown_s = r.get("cooldown_s", COOLDOWN_S)
-	cooldown_min_n = r.get("cooldown_min_n", COOLDOWN_MIN_N)
 	lines = [
 		f"# SIMD crumble · rnx `{r['rev'][:8]}`",
 		"",
@@ -572,7 +557,7 @@ def render(r: dict) -> str:
 		"",
 		f"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot and refined until one measured window differs by at least max({r['target_ns'] / 1e9:g} s, setup) under the {MAX_RUN_NS / 1e9:g} s per-process cap (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
 		"",
-		f"Every process at {cooldown_min_n:,} elements or more pauses {cooldown_s:g} s before launch, for every contender alike. On strix's i9-14900K, back-to-back processes that stream beyond L3 otherwise fall into a slower hardware-prefetcher state in some runs and not others (`results/simd-crumble-10m-variance-2026-12-06.md`). The pause is meant to give every contender the fast state; within this harness it narrowed some 10M spreads and widened others, so compare 10M cells with care, and not with the 10M cells of earlier crumbles.",
+		"At 10,000,000 elements strix's hardware prefetcher is bimodal from run to run (`results/simd-crumble-10m-variance-2026-12-06.md`), so 10M cells carry more round-to-round spread than smaller sizes, and windows are sized to at least each cell's setup time to keep that spread from being amplified.",
 		"",
 	]
 	for n in r["sizes"]:

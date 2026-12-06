@@ -77,3 +77,29 @@ Applied uniformly to every contender in `scripts/simd_crumble/run.py` and `scrip
 3. State the cooldown and counter reason in generated reports; 10,000,000-element cells measured under this rule are not directly comparable to earlier crumbles.
 
 `MADV_HUGEPAGE` for `rnx`'s packed `Array` allocator is parked separately: it trims setup page faults but does not affect the prefetcher flip.
+
+
+## Correction · 2026-12-06 (observer effect in the cooldown bisect)
+
+The first full crumble under `5dafc58e` (`run-7eb3f428` and `pipe-7eb3f428` on `strix`, rnx `b95c2d6b`) showed that the 2.0 s pause did **not** lock 10M processes into the fast prefetcher state inside the harness, even though the pause reached every pilot, `k`, and `4k` launch.
+
+Follow-up controls on `strix` (CPU 4) isolated an observer effect in the cooldown bisect above: every run in that table attached `perf stat -p <pid>` ~12 ms after launch, and attaching `perf stat -p` after a pause of 1.5 s or more actively flipped CPU 4 into the fast state. Without `perf stat -p`, neither a 2.0 s nor a 5.0 s pause locks the fast state, regardless of whether the parent process is pinned to CPU 4:
+
+| Workload (10M, CPU 4, `sleep = 2.0 s` unless noted) | `perf stat -p` | Fast / total | Wall range (s) | Notes |
+|---|---|---:|---:|---|
+| `C scalar sum` (`p=188`, unpinned parent) | No | 0 / 6 | 0.987–1.063 | Slow/mixed |
+| `C scalar sum` (`p=188`, pinned parent) | No | 0 / 6 | 0.962–1.075 | Slow/mixed |
+| `C scalar sum` (`p=188`, `sleep = 5.0 s`) | No | 0 / 4 | 0.953–1.068 | Still flips |
+| `C scalar sum` (`p=188`, interleaved) | No / Yes (`12 ms`) | 0 / 4 vs 4 / 4 | 1.039–1.062 vs 0.917–0.923 | `w4k = 0.00M, l1m = 4.5M, l3m = 1.35M` on all 4 `perf` runs |
+| `C scalar sum` (`p=188`, delayed attach) | Yes (`100 ms` / `500 ms`) | 4 / 4 / mid-flip | 0.925–0.929 / 0.997 | Starts slow, flips fast (`w4k = 0.00M`) upon attach |
+| `rnx sum` (`p=404`, `sleep = 0.0 s`) | No | — | 5.113–5.291 | Span 177.5 ms |
+| `rnx sum` (`p=404`, `sleep = 2.0 s`) | No | — | 5.132–5.427 | Span 295.1 ms |
+| `rnx sum` (`p=404`, `sleep = 2.0 s`) | Yes (`15 ms`) | 4 / 4 | 5.111–5.124 | Span 13.4 ms (`w4k = 0.03–0.06M, l3m = 0.42–0.51M`) |
+
+What still stands vs what changed:
+
+- **Stands:** the THP, alignment, and NUMA exclusions and the hardware-counter proof of `strix`'s bimodal prefetcher state (`perf stat -p` at `sleep = 0–0.5 s` still observed full slow runs: `C scalar p=188` `1.065 s`, `w4k = 3.66M`, `l1m = 234M`, `l3m = 66M`).
+- **What narrowed `rnx` in `7eb3f428`:** the setup-sized window (`Δt >= max(0.6 s, setup)`), not the pause. Five-round 10M spans (`(max - min) / median`, `ecafebda` → `7eb3f428`):
+  - Narrowed with wider `Δt`: `rnx sum` `29% → 13%`, `rnx axpy` `18% → 7%`, `rnx fused` pipeline 5% `29.3% → 3.0%` and 50% `11.6% → 4.9%` (`rnx dot` `16% → 17%`).
+  - Widened or stayed bimodal: `C scalar sum` `1% → 6%`, `C scalar dot` `5% → 19%`, `C scalar axpy` `3% → 14%`, `C scalar fused` pipeline 5% `8.8% → 11.4%`, `numpy sum` `22% → 26%`, `polars sum` `49% → 33%`, `pyarrow sum` `23% → 25%`, `pyarrow dot` `5% → 20%`, `polars-lazy` pipeline 50% `20.4% → 22.9%`.
+- **Updated harness rule:** the 2.0 s pause (`COOLDOWN_S` / `COOLDOWN_MIN_N`) is removed from `scripts/simd_crumble/run.py` and `scripts/simd_crumble/pipeline_run.py`, nothing is wrapped in `perf`, setup-sized windows (`Δt >= max(TARGET_NS, setup)`) and per-cell `windows` recording are kept, and generated reports note the 10M bimodal prefetcher spread directly.
