@@ -1,0 +1,224 @@
+"""Freeze and measure the ADR 0415 packed dot inner prefix."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import struct
+import subprocess
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+BASE = "701376e0f94aa0dd98000e722103db45e122cabf"
+BUILD = "2a8d960a19b7d5bd5858d7d52ae2b7a15eb5b283"
+BASE_SHA = "600065b8c25c9c35403d4f31e832137b60fe88bb83b97a2b440375c221c25e55"
+PLAN = "d7f744d2bd8ec00fe5847e7e8e9f99b18989b653"
+CPU = 4
+POWER = {
+	"scaling_driver": "intel_pstate",
+	"scaling_governor": "powersave",
+	"energy_performance_preference": "performance",
+	"no_turbo": "0",
+}
+WINDOWS = {65_536: (4_096, 24_576), 1_000_000: (256, 1_024)}
+ROUNDS = range(1, 6)
+RUNNERS = ("base", "candidate", "scalar_c", "simd_c")
+PARITY = (1, 2, 9, 1_025, 65_536, 1_000_000)
+C_FLAGS = {
+	"scalar_c": ("-O2", "-fno-tree-vectorize", "-ffp-contract=off"),
+	"simd_c": ("-O3", "-march=native", "-ffp-contract=off"),
+}
+LIMIT = 0.80
+
+
+def sha(path):
+	with path.open("rb") as stream:
+		return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write(path, data):
+	path.write_text(json.dumps(data, indent="\t") + "\n")
+
+
+def power():
+	sys = Path("/sys/devices/system/cpu")
+	cpu = sys / f"cpu{CPU}/cpufreq"
+	result = {k: (cpu / k).read_text().strip() for k in POWER if k != "no_turbo"}
+	result["no_turbo"] = (sys / "intel_pstate/no_turbo").read_text().strip()
+	return result
+
+
+def order():
+	for rnd in ROUNDS:
+		for size in WINDOWS if rnd % 2 else reversed(WINDOWS):
+			counts = WINDOWS[size]
+			for passes in counts if rnd % 2 else reversed(counts):
+				for role in RUNNERS if rnd % 2 else reversed(RUNNERS):
+					yield [rnd, size, passes, role]
+
+
+def run(command, env=None):
+	start = time.perf_counter_ns()
+	result = subprocess.run(list(map(str, command)), input=b"", capture_output=True,
+		env=env, check=True, timeout=120)
+	return time.perf_counter_ns() - start, result.stdout, result.stderr
+
+
+def build_c(name, out, env=None):
+	exe = out / name
+	command = ["gcc", *C_FLAGS[name], HERE / "reference.c", "-o", exe]
+	run(command, env)
+	return exe, list(map(str, command))
+
+
+def source(size, passes):
+	return HERE / f"dot-{size}-{passes}.rn"
+
+
+def reference(exe, size, passes):
+	return [exe, "dot", size, passes]
+
+
+def bits(stdout):
+	return struct.pack(">d", float(stdout)).hex()
+
+
+def freeze():
+	expected = {}
+	with tempfile.TemporaryDirectory(prefix="rnx-0415-freeze-") as tmp:
+		scalar, _ = build_c("scalar_c", Path(tmp))
+		cases = [(size, count) for size, windows in WINDOWS.items() for count in (1, *windows)]
+		cases.extend((size, 3) for size in PARITY)
+		for size, count in cases:
+			path = source(size, count)
+			assert path.is_file(), path
+			_, stdout, _ = run(reference(scalar, size, count))
+			expected[path.name] = bits(stdout)
+	write(HERE / "EXPECTED.json", expected)
+	write(HERE / "SCHEDULE.json", list(order()))
+	paths = [HERE / name for name in ("paired.py", "METHOD.md", "reference.c", "EXPECTED.json", "SCHEDULE.json")]
+	paths += sorted(HERE.glob("dot-*.rn"))
+	with (HERE / "SHA256SUMS").open("x") as stream:
+		for path in paths:
+			stream.write(f"{sha(path)}  {path.name}\n")
+
+
+def measure(args, out, env):
+	subprocess.run(["sha256sum", "-c", "--status", "SHA256SUMS"], cwd=HERE, check=True)
+	assert os.uname().nodename == "nano" and power() == POWER
+	paths = {"base": args.base.resolve(strict=True)}
+	if args.candidate:
+		paths["candidate"] = args.candidate.resolve(strict=True)
+	handles = {}
+	for name, path in paths.items():
+		version = run([path, "version"], env)[1].decode().strip()
+		revision = BUILD if name == "base" else args.revision
+		assert f"monorepo {revision};" in version and "dirty=false" in version, version
+		handles[name] = dict(path=str(path), revision=revision, version=version, sha256=sha(path))
+	assert handles["base"]["sha256"] == BASE_SHA
+	result = dict(status="PASS", base=BASE, base_build=BUILD, plan=PLAN, candidate=args.revision,
+		cpu=CPU, host="nano", profile=POWER, freeze_sha256=sha(HERE / "SHA256SUMS"),
+		handles=handles, limit=LIMIT, windows=WINDOWS)
+	if args.candidate is None:
+		return result
+
+	for name in C_FLAGS:
+		path, command = build_c(name, out, env)
+		paths[name] = path
+		handles[name] = dict(path=str(path), sha256=sha(path), command=command)
+	expected = json.loads((HERE / "EXPECTED.json").read_text())
+	schedule = json.loads((HERE / "SCHEDULE.json").read_text())
+	assert schedule == list(order())
+
+	def observe(size, passes, role, native="on"):
+		path = source(size, passes)
+		if role in C_FLAGS:
+			command = reference(paths[role], size, passes)
+		else:
+			command = [paths[role], "--color=never", "run", f"--native={native}",
+				"--debug-engine", "--budget", 2**40-1, path]
+		elapsed, stdout, stderr = run(command, env)
+		if role not in C_FLAGS:
+			assert f"engine=execution native-requested={native}" in stderr.decode(), stderr
+		answer = bits(stdout)
+		if answer != expected[path.name]:
+			raise ValueError(f"output mismatch: {role}/{native}, {path.name}, {answer}")
+		return elapsed, answer
+
+	parity = []
+	for size in PARITY:
+		for role in RUNNERS:
+			modes = ("on",) if role in C_FLAGS else ("on", "off")
+			for mode in modes:
+				_, answer = observe(size, 3, role, mode)
+				parity.append(dict(size=size, runner=role, mode=mode, checksum_bits=answer))
+	times = {}
+	with (out / "SAMPLES.jsonl").open("x", buffering=1) as stream:
+		for rnd, size, passes, role in schedule:
+			elapsed, answer = observe(size, passes, role)
+			times[rnd, size, passes, role] = elapsed
+			stream.write(json.dumps(dict(round=rnd, size=size, passes=passes, runner=role,
+				elapsed_ns=elapsed, checksum_bits=answer)) + "\n")
+	summary = {}
+	passed = True
+	for size, (low, high) in WINDOWS.items():
+		by_runner = {}
+		for role in RUNNERS:
+			values = [(times[rnd, size, high, role] - times[rnd, size, low, role])
+				/ ((high - low) * size) for rnd in ROUNDS]
+			by_runner[role] = dict(slopes=values, median=statistics.median(values))
+		base, candidate = (by_runner[name]["slopes"] for name in ("base", "candidate"))
+		context = {name: observe(size, 1, name, native="off")[0] for name in ("base", "candidate")}
+		cell = dict(runners=by_runner, native_off_one_pass_ns=context)
+		if min(*base, *candidate) <= 0:
+			cell["invalid"] = "nonpositive scored slope"
+			passed = False
+		else:
+			ratios = [a / b for a, b in zip(candidate, base, strict=True)]
+			median = statistics.median(ratios)
+			cell.update(paired_ratios=ratios, median_ratio=median)
+			passed &= median <= LIMIT
+		summary[size] = cell
+	final_profile = power()
+	result.update(status="PASS" if passed and final_profile == POWER else "FAIL",
+		parity=parity, summary=summary, final_profile=final_profile)
+	return result
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--freeze", action="store_true")
+	parser.add_argument("--base", type=Path)
+	parser.add_argument("--candidate", type=Path)
+	parser.add_argument("--revision")
+	parser.add_argument("--out", type=Path)
+	args = parser.parse_args()
+	if args.freeze:
+		freeze()
+		return 0
+	if not args.base or not args.out or bool(args.candidate) != bool(args.revision):
+		parser.error("use --base and --out, with --candidate and --revision together")
+	out = args.out.resolve()
+	out.mkdir()
+	tmp = out / "tmp"
+	tmp.mkdir()
+	os.sched_setaffinity(0, {CPU})
+	env = dict(os.environ, TMPDIR=str(tmp), XDG_CACHE_HOME=str(out / "cache"), RNX_CONFIG="",
+		NO_COLOR="1", LC_ALL="C", OMP_NUM_THREADS="1", RAYON_NUM_THREADS="1")
+	env.pop("PERF_BUILDID_DIR", None)
+	try:
+		result = measure(args, out, env)
+	except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+		result = dict(status="FAIL", error=repr(error))
+		if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+			result["stderr_tail"] = error.stderr[-3000:].decode(errors="replace")
+	receipt = out / "RESULT.json"
+	write(receipt, result)
+	print(result["status"], receipt)
+	return result["status"] != "PASS"
+
+
+if __name__ == "__main__":
+	raise SystemExit(main())
