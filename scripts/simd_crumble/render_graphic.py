@@ -5,6 +5,7 @@
 
 With a previous report, the middle tile shows rnx's largest speedup since that commit,
 over the primitive kernels at PRIMITIVE_SIZE and CACHE_SIZE elements and the fused pipeline at 10M rows.
+A largest speedup below MOVE_FLOOR is run-to-run spread, and the tile says that nothing moved.
 
 The image draws only figures read from the report; nothing is typed in by hand.
 """
@@ -41,6 +42,8 @@ ROUTES = "All rnx kernels and the fused pipeline run natively; every primitive k
 # The in-cache gap line: every array fits in cache at this size.
 CACHE_SIZE = "1,000,000"
 CACHE_SHORT = "1M"
+# Below this speedup a move is within strix's run-to-run spread, which reaches about 8% at 10M.
+MOVE_FLOOR = 1.10
 PIPELINE_ROWS = {
 	"C SIMD crumb1024": "C, 1,024-row crumbs",
 	"polars-streaming": "polars streaming",
@@ -168,7 +171,10 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			moves += [(old[i] / new["rnx"][i], f"{k.upper() if k == 'axpy' else k} at {short}", old[i], new["rnx"][i], new["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
 		moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
 		gain, what, before, after, numpy_v, unit = max(moves)
-		middle = (f"{gain:.1f}× faster" if gain < 10 else f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
+		if gain < MOVE_FLOOR:
+			middle = ("no change", f"rnx kernels since {commit_of(pmd)}", f"largest: {what}, {fmt(before)} → {fmt(after)}")
+		else:
+			middle = (f"{gain:.1f}× faster" if gain < 10 else f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
 	else:
 		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
 	tiles = [
