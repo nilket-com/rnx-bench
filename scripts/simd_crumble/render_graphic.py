@@ -37,7 +37,7 @@ PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars
 # The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
 PRIMITIVE_SIZE = "10,000,000"
 PRIMITIVE_SHORT = "10M"
-ROUTES = "All rnx kernels and the fused pipeline run natively; axpy, fused and count run proven prefixes (ADRs 0410, 0412, 0413)."
+ROUTES = "All rnx kernels and the fused pipeline run natively; axpy, fused, cumsum and count run proven prefixes (ADRs 0410, 0412 to 0414)."
 # The in-cache gap line: every array fits in cache at this size.
 CACHE_SIZE = "1,000,000"
 CACHE_SHORT = "1M"
