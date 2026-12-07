@@ -1,0 +1,28 @@
+pub fn main(args) {
+	let xs = [];
+	let ys = [];
+	let ms = [];
+	let i = 0;
+	while i < 1000000 {
+		let v = ((i * 37 % 64) as f64) * 0.25 - 8.0;
+		xs.push(v);
+		ys.push(((i * 11 % 32) as f64) * 0.5 - 8.0);
+		ms.push(v > 0.0);
+		i += 1;
+	}
+	let n = 1000000;
+	let x = std::num::Array::from_f64_vec(xs);
+	let total = 0.0;
+	let pass = 0;
+	while pass < 1536 {
+		let s = 0.0;
+		let j = 0;
+		while j < n {
+			s += x[j];
+			j += 1;
+		}
+		total += s;
+		pass += 1;
+	}
+	println!("{}", total);
+}
