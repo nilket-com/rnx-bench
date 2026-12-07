@@ -7,45 +7,47 @@ rerunnable harnesses, output checks and retained results.
 
 ## Current cross-runtime matrix
 
-Measured on Strix (Intel Core i9-14900K) on November 30, 2026, using published rnx `c962006f`. Values are **milliseconds from source to exit, median of 12 shuffled samples**, with all processes pinned to CPU 4 and zero thermal throttles. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. Deno is deprecated and omitted; a dash marks an unmeasured cell.
+![Source to exit on strix, rnx 5860be67, one CPU, December 7, 2026: milliseconds from source file to process exit, median of 12 samples, for rnx and 11 other runtimes across 11 workloads. rnx is faster than Python on 10 of the 11 workloads, slower only on AWFY Permute (22.3 ms against 15.2), and 3.2 times faster than Python on 1M i64 append (32.7 ms against 104). rnx is the fastest runtime on List bool (9.38 ms) and 1M bool append (33.1 ms); LuaJIT is fastest on fib, numeric calls, sieve, permute, List i64 and 1M i64, Lua 5.4 on Print 42 and loops, and Bun on 10k JSON. rnx places between 1st and 7th of 12 across the workloads. Kotlin and Scala, which include their compile, take 2.2 to 3.6 seconds per run. Full tables are below.](results/source-to-completion-2026-12-07.png)
+
+Measured on Strix (Intel Core i9-14900K) on December 7, 2026, using published rnx `5860be67`. Values are **milliseconds from source to exit, median of 12 shuffled samples**, with all processes pinned to CPU 4 and zero thermal throttles. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. Deno is deprecated and omitted; a dash marks an unmeasured cell.
 
 | Runtime | Print 42 | 10k JSON | Fib | Loops | Numeric calls | AWFY Sieve | AWFY Permute |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 5.24 | 19.82 | 14.26 | 6.82 | 7.00 | 8.39 | 22.46 |
-| rnx native off | 5.30 | 19.80 | 21.94 | 9.59 | 12.55 | 14.85 | 39.77 |
-| rnx legacy | 4.54 | 13.83 | 31.94 | 19.75 | 25.09 | 33.59 | 71.14 |
-| LuaJIT | 1.69 | 14.09 | 2.27 | 2.76 | 2.78 | 2.38 | 4.66 |
-| Lua 5.4 | 1.66 | 29.47 | 6.22 | 2.67 | 4.27 | 3.91 | 11.52 |
-| Bun | 3.20 | 4.78 | 6.46 | 4.77 | 6.84 | 5.15 | 5.97 |
-| Node | 12.44 | 15.49 | 13.93 | 14.54 | 14.43 | 15.44 | 16.71 |
-| Python | 7.66 | 22.80 | 14.71 | 11.43 | 12.71 | 11.48 | 15.09 |
-| Julia | 103.93 | 280.41 | 121.87 | 122.02 | 123.88 | 127.38 | 131.83 |
-| Perl | 2.04 | 48.78 | 29.29 | 6.22 | 14.15 | 9.92 | 19.52 |
-| Haskell (runghc) | 68.66 | — | 196.17 | 151.14 | 185.27 | 198.23 | 283.23 |
-| Haskell (GHC -O2, build + run) | 244.08 | — | 284.73 | 284.45 | 285.84 | 305.45 | 324.22 |
-| Kotlin | 2,768.30 | 3,122.48 | 3,563.43 | 3,531.19 | 3,562.49 | 3,569.45 | 3,572.06 |
-| Scala | 2,221.95 | 2,843.47 | 3,032.87 | 3,026.66 | 3,026.43 | 3,031.09 | 3,021.00 |
+| rnx | 5.31 | 19.66 | 14.41 | 6.80 | 7.01 | 8.48 | 22.30 |
+| rnx native off | 5.32 | 19.56 | 22.19 | 9.72 | 12.73 | 14.81 | 39.66 |
+| rnx legacy | 4.63 | 13.85 | 31.98 | 19.93 | 25.53 | 33.49 | 70.47 |
+| LuaJIT | 1.73 | 13.89 | 2.34 | 2.91 | 2.80 | 2.45 | 3.41 |
+| Lua 5.4 | 1.68 | 29.56 | 6.28 | 2.67 | 4.33 | 3.95 | 11.46 |
+| Bun | 3.25 | 4.78 | 6.43 | 4.93 | 7.42 | 4.92 | 6.03 |
+| Node | 12.32 | 15.54 | 13.85 | 14.53 | 14.36 | 15.50 | 16.57 |
+| Python | 7.64 | 22.91 | 14.71 | 11.53 | 12.75 | 11.54 | 15.15 |
+| Julia | 101.97 | 276.51 | 119.52 | 118.76 | 120.73 | 124.77 | 128.64 |
+| Perl | 2.09 | 48.87 | 29.18 | 6.20 | 14.06 | 9.89 | 19.28 |
+| Haskell (runghc) | 67.88 | — | 194.69 | 150.34 | 183.93 | 197.14 | 281.31 |
+| Haskell (GHC -O2, build + run) | 241.95 | — | 283.14 | 283.03 | 284.56 | 303.06 | 322.74 |
+| Kotlin | 2,758.31 | 3,103.76 | 3,539.36 | 3,554.47 | 3,551.66 | 3,543.73 | 3,573.75 |
+| Scala | 2,211.34 | 2,848.09 | 3,002.72 | 3,029.01 | 3,012.38 | 3,040.79 | 3,015.67 |
 
 | Runtime | List i64 | List bool | 1M i64 | 1M bool |
 |---|---:|---:|---:|---:|
-| rnx | 9.56 | 9.29 | 32.57 | 32.78 |
-| rnx native off | 32.13 | 40.76 | 171.10 | 225.81 |
-| rnx legacy | 105.90 | 124.96 | 636.92 | 755.33 |
-| LuaJIT | 3.04 | 9.57 | 8.59 | 41.82 |
-| Lua 5.4 | 17.36 | 17.86 | 98.06 | 101.20 |
-| Bun | 10.74 | 10.35 | 31.59 | 34.00 |
-| Node | 20.90 | 20.77 | 55.55 | 58.04 |
-| Python | 23.19 | 22.24 | 104.57 | 100.71 |
-| Julia | 149.59 | 147.11 | 149.73 | 146.56 |
-| Perl | 20.83 | 20.86 | 126.08 | 121.31 |
-| Haskell (runghc) | 556.97 | 581.41 | 2,965.59 | 3,100.35 |
-| Haskell (GHC -O2, build + run) | 328.87 | 323.62 | 334.99 | 330.69 |
-| Kotlin | 3,610.67 | 3,588.43 | 3,608.68 | 3,589.94 |
-| Scala | 3,060.95 | 3,048.53 | 3,075.23 | 3,047.15 |
+| rnx | 9.58 | 9.38 | 32.70 | 33.11 |
+| rnx native off | 32.22 | 40.87 | 171.80 | 226.70 |
+| rnx legacy | 105.85 | 125.87 | 636.45 | 758.16 |
+| LuaJIT | 3.07 | 9.57 | 8.54 | 41.64 |
+| Lua 5.4 | 17.57 | 17.90 | 97.99 | 101.24 |
+| Bun | 10.70 | 11.81 | 32.04 | 34.84 |
+| Node | 20.73 | 21.13 | 55.51 | 58.19 |
+| Python | 23.28 | 22.34 | 104.49 | 100.75 |
+| Julia | 146.71 | 144.28 | 147.29 | 143.45 |
+| Perl | 20.68 | 20.86 | 126.46 | 120.63 |
+| Haskell (runghc) | 555.74 | 579.81 | 2,969.36 | 3,100.02 |
+| Haskell (GHC -O2, build + run) | 326.56 | 321.84 | 332.88 | 329.02 |
+| Kotlin | 3,584.35 | 3,592.20 | 3,579.67 | 3,582.43 |
+| Scala | 3,066.96 | 3,039.37 | 3,065.97 | 3,065.28 |
 
-Each sample starts with a source file and ends when the program exits (`rnx` uses its pre-installed engine image in `XDG_CACHE_HOME`, matching how the other runtimes live installed on disk). On AWFY Sieve, rnx took **8.39 ms**, Perl **9.92 ms**, Python **11.48 ms**, Node **15.44 ms**, Julia **127.38 ms**, Haskell via runghc **198.23 ms**, and a fresh optimized GHC build plus execution **305.45 ms**. On 1M bool append, rnx led the entire field at **32.78 ms** (ahead of Bun at 34.00 ms and LuaJIT at 41.82 ms). [Full November 30 Strix report](results/source-to-completion-2026-11-30.md)
+Each sample starts with a source file and ends when the program exits (`rnx` uses its pre-installed engine image in `XDG_CACHE_HOME`, matching how the other runtimes live installed on disk). On AWFY Sieve, rnx took **8.48 ms**, Perl **9.89 ms**, Python **11.54 ms**, Node **15.50 ms**, Julia **124.77 ms**, Haskell via runghc **197.14 ms**, and a fresh optimized GHC build plus execution **303.06 ms**. On 1M bool append, rnx led the entire field at **33.11 ms** (ahead of Bun at 34.84 ms and LuaJIT at 41.64 ms). No rnx cell moved by more than 2% since November 30: the records since then sped up float and packed-array loops, which none of these workloads runs. The graphic is rendered by [`scripts/render_matrix_graphic.py`](scripts/render_matrix_graphic.py) from the report. [Full December 7 Strix report](results/source-to-completion-2026-12-07.md)
 
-Previous snapshots: [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
+Previous snapshots: [November 30 source-to-completion report](results/source-to-completion-2026-11-30.md) (published rnx `c962006f`), [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
 
 ## SIMD crumble
 
