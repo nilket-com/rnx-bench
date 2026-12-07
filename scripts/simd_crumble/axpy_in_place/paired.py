@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 BASE = "43740fcc00bb9c6d766f2fed78f1e451073e0b24"
 BUILD = "b5267fa7385d4f8638e71b48f262b4349d6e28e1"
 BASE_SHA = "74013d121a6e580286c82a9bcf04a054dc329e0512c800c4834bca68694fd7d4"
-PLAN = "caf1b46b855dc9d7546fdb898d7702118100fbd6"
+PLAN = "edfba37a55aab1a5d35132e7e566d5834db8b598"
 CPU = 4
 POWER = {
 	"scaling_driver": "intel_pstate",
@@ -38,6 +38,8 @@ AA_RESOLUTION_SHA = "dc14c14dc01785f3b06c210264da328be75539b5c9f2c67c147c690d8da
 
 
 DIAGNOSTIC_SHA = "bd839b1af67f2e1dd3cc49b1ddd1b4cd67f8cef8c0fa0595aec0b2252af4399a"
+ORIGINAL_FREEZE_SHA = "494a338c1f88544b8d10f366389b66ad70a21bc35618e60ca5af177f0cb987bc"
+ADMISSION_AA_SHA = "68468aad61084b7915e93df4f2e3c61a7d3675bbb64b7f54f9c1ef3475c796a0"
 
 
 def sha(path):
@@ -136,6 +138,45 @@ def resolution(ratios):
 	return quantiles
 
 
+def nonpositive(size, rnd, times):
+	low, high = WINDOWS[size]
+	return [role for role in ("base", "candidate")
+		if times[rnd, size, high, role] <= times[rnd, size, low, role]]
+
+
+def timed_rounds(schedule, roles, observe, stream, retry):
+	def sample(rows, attempt):
+		times = {}
+		for rnd, size, passes, role in rows:
+			if role not in roles:
+				continue
+			elapsed, answer = observe(size, passes, role)
+			times[rnd, size, passes, role] = elapsed
+			stream.write(json.dumps(dict(round=rnd, size=size, passes=passes, runner=role,
+				attempt=attempt, elapsed_ns=elapsed, checksum_bits=answer)) + "\n")
+		return times
+
+	times = sample(schedule, 1)
+	if not retry:
+		return times, [], None
+	invalid = []
+	for rnd, size in dict.fromkeys((rnd, size) for rnd, size, _, _ in schedule):
+		if arms := nonpositive(size, rnd, times):
+			invalid.append(dict(round=rnd, size=size, nonpositive_runners=arms))
+	if len({item["size"] for item in invalid}) != len(invalid):
+		return times, invalid, "multiple original pairs with nonpositive slopes at a size"
+
+	for item in invalid:
+		rnd, size = item["round"], item["size"]
+		replay = sample((row for row in schedule if row[:2] == [rnd, size]), 2)
+		arms = nonpositive(size, rnd, replay)
+		item["replacement"] = dict(nonpositive_runners=arms, used=not arms)
+		if arms:
+			return times, invalid, "replacement pair has a nonpositive slope"
+		times.update(replay)
+	return times, invalid, None
+
+
 def measure(args, out, env):
 	subprocess.run(["sha256sum", "-c", "--status", "SHA256SUMS"], cwd=HERE, check=True)
 	assert os.uname().nodename == "nano" and power() == POWER
@@ -154,7 +195,7 @@ def measure(args, out, env):
 	result = dict(status="PASS", base=BASE, base_build=BUILD, plan=PLAN, candidate=args.revision,
 		cpu=CPU, host="nano", profile=POWER, freeze_sha256=sha(HERE / "SHA256SUMS"),
 		handles=handles, limits=LIMITS, windows=WINDOWS, mode="aa" if args.aa else "comparison",
-		aa_sha256=AA_SHA,
+		original_freeze_sha256=ORIGINAL_FREEZE_SHA, admission_aa_sha256=ADMISSION_AA_SHA, aa_sha256=AA_SHA,
 		aa_resolution_sha256=AA_RESOLUTION_SHA, in_place_diagnostic_sha256=DIAGNOSTIC_SHA)
 	roles = RUNNERS if "candidate" in paths else tuple(role for role in RUNNERS if role != "candidate")
 
@@ -190,17 +231,11 @@ def measure(args, out, env):
 			for mode in modes:
 				_, answer = observe(size, 3, role, mode, full=True)
 				parity.append(dict(size=size, runner=role, mode=mode, bits_sha256=answer))
-	times = {}
 	with (out / "SAMPLES.jsonl").open("x", buffering=1) as stream:
-		for rnd, size, passes, role in schedule:
-			if role not in roles:
-				continue
-			elapsed, answer = observe(size, passes, role)
-			times[rnd, size, passes, role] = elapsed
-			stream.write(json.dumps(dict(round=rnd, size=size, passes=passes, runner=role,
-				elapsed_ns=elapsed, checksum_bits=answer)) + "\n")
+		times, invalid_pairs, timing_error = timed_rounds(schedule, roles, observe, stream,
+			retry=args.candidate is not None)
 	summary = {}
-	passed = True
+	passed = timing_error is None
 	for size, (low, high) in WINDOWS.items():
 		by_runner = {}
 		for role in roles:
@@ -227,7 +262,8 @@ def measure(args, out, env):
 		summary[size] = cell
 	final_profile = power()
 	result.update(status="PASS" if passed and final_profile == POWER else "FAIL",
-		parity=parity, summary=summary, final_profile=final_profile)
+		parity=parity, summary=summary, final_profile=final_profile,
+		invalid_pairs=invalid_pairs, timing_error=timing_error)
 	return result
 
 
