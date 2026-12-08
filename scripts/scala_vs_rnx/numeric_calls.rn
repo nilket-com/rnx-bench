@@ -1,0 +1,14 @@
+fn step(x, y) { (x * 17 + y * 31) % 1000003 }
+fn kernel(x) {
+	for i in 0..10000 {
+		x = step(x, i);
+	}
+	x
+}
+pub fn main(args) {
+	let checksum = 0;
+	for i in 0..16 {
+		checksum = (checksum + kernel(i % 97 + 1)) % 1000000007;
+	}
+	checksum
+}
