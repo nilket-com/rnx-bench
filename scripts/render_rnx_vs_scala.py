@@ -262,10 +262,11 @@ def main(report: Path, out: Path) -> None:
 
 	b100 = next(r for r in heavy if r["label"] == "100M build only")
 	build_ratio = b100["rnx"] / b100["warm"]
+	native_fill = build_ratio < 1.0
 	tile3 = (
-		SCALA_WARM,
-		f"Scala {fmt_x(build_ratio)} faster build",
-		"100M f64 array construction gap",
+		ACCENT if native_fill else SCALA_WARM,
+		f"rnx {fmt_x(1.0 / build_ratio)} faster build" if native_fill else f"Scala {fmt_x(build_ratio)} faster build",
+		"100M f64 array construction" if native_fill else "100M f64 array construction gap",
 		f"build only: {fmt_compact(b100['rnx'])} rnx ({'Array::filled' if any(r['label'] == '100M build via Vec' for r in heavy) else 'boxed Vec'}) vs {fmt_compact(b100['warm'])} scala warm",
 	)
 
@@ -524,7 +525,9 @@ def main(report: Path, out: Path) -> None:
 		L2 + 16,
 		card_y + 62,
 		(
-			f"  At rnx {d['rnx_rev']}, the fill loop (Array::filled, then x[i] = …) still runs interpreted."
+			f"  At rnx {d['rnx_rev']}, a one-array fill loop runs natively; dot/axpy/fused fill two arrays, still interpreted."
+			if native_fill
+			else f"  At rnx {d['rnx_rev']}, the fill loop (Array::filled, then x[i] = …) still runs interpreted."
 			if any(r["label"] == "100M build via Vec" for r in heavy)
 			else f"  At rnx {d['rnx_rev']}, std::num::Array has no packed constructor; inputs fill a boxed Vec first."
 		),
