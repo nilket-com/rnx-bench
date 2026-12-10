@@ -263,6 +263,8 @@ def main(report: Path, out: Path) -> None:
 	b100 = next(r for r in heavy if r["label"] == "100M build only")
 	build_ratio = b100["rnx"] / b100["warm"]
 	native_fill = build_ratio < 1.0
+	dot100 = next((r for r in heavy if r["label"] == "100M dot"), None)
+	native_two_fill = native_fill and dot100 is not None and dot100["rnx"] < dot100["warm"]
 	tile3 = (
 		ACCENT if native_fill else SCALA_WARM,
 		f"rnx {fmt_x(1.0 / build_ratio)} faster build" if native_fill else f"Scala {fmt_x(build_ratio)} faster build",
@@ -525,7 +527,9 @@ def main(report: Path, out: Path) -> None:
 		L2 + 16,
 		card_y + 62,
 		(
-			f"  At rnx {d['rnx_rev']}, a one-array fill loop runs natively; dot/axpy/fused fill two arrays, still interpreted."
+			f"  At rnx {d['rnx_rev']}, one- and two-array fill loops run natively, dot/axpy/fused inputs included."
+			if native_two_fill
+			else f"  At rnx {d['rnx_rev']}, a one-array fill loop runs natively; dot/axpy/fused fill two arrays, still interpreted."
 			if native_fill
 			else f"  At rnx {d['rnx_rev']}, the fill loop (Array::filled, then x[i] = …) still runs interpreted."
 			if any(r["label"] == "100M build via Vec" for r in heavy)
