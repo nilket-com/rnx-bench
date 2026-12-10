@@ -1,15 +1,13 @@
 pub fn main(args) {
 	let n = 100_000_000;
-	let xs = [];
-	let ys = [];
+	let x = std::num::Array::filled(n, 0.0);
+	let y = std::num::Array::filled(n, 0.0);
 	let i = 0;
 	while i < n {
-		xs.push(((i * 37 % 64) as f64) * 0.25 - 8.0);
-		ys.push(((i * 11 % 32) as f64) * 0.5 - 8.0);
+		x[i] = ((i * 37 % 64) as f64) * 0.25 - 8.0;
+		y[i] = ((i * 11 % 32) as f64) * 0.5 - 8.0;
 		i += 1;
 	}
-	let x = std::num::Array::from_f64_vec(xs);
-	let y = std::num::Array::from_f64_vec(ys);
 	let j = 0;
 	while j < n {
 		y[j] = y[j] + 0.5 * x[j];

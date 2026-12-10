@@ -11,7 +11,10 @@ Measures three complementary views on the same host and toolchain:
 	(java -jar, steady-state JIT).
 3. Build 100M f64 array + one pass (source-file to process exit, CPU 4):
 	generation-only control (build_100m, printing x[n-1]) plus the six 100M
-	kernels with deterministic input generation included.
+	kernels with deterministic input generation included. rnx allocates with
+	`std::num::Array::filled` and assigns, as Scala does with `new Array`;
+	build_100m_vec keeps the earlier route (push to a Vec, then pack) as a
+	reference row on the rnx lane.
 
 A separate sensitivity pass re-runs the JVM lanes pinned to four CPUs
 (default CPUs 4-7) with Bloop restarted on those four CPUs.
@@ -39,6 +42,7 @@ WORKLOADS = [
 	("loops", "Loops", "light", "loops.rn", "Loops.scala", "int"),
 	("numeric_calls", "Numeric calls", "light", "numeric_calls.rn", "NumericCalls.scala", "int"),
 	("build_100m", "100M build only", "heavy", "build_100m.rn", "Build100m.scala", "float"),
+	("build_100m_vec", "100M build via Vec", "heavy", "build_100m_vec.rn", "Build100m.scala", "float"),
 	("sum_100m", "100M sum", "heavy", "sum_100m.rn", "Sum100m.scala", "float"),
 	("dot_100m", "100M dot", "heavy", "dot_100m.rn", "Dot100m.scala", "float"),
 	("filtered_100m", "100M filtered sum", "heavy", "filtered_100m.rn", "Filtered100m.scala", "float"),
@@ -215,36 +219,25 @@ def rune_crumble_source(kernel: str, n: int, passes: int) -> str:
 	lines = [
 		"pub fn main(args) {",
 		f"\tlet n = {n};",
-		"\tlet xs = [];",
+		"\tlet x = std::num::Array::filled(n, 0.0);",
 	]
 	if need_y:
-		lines.append("\tlet ys = [];")
+		lines.append("\tlet y = std::num::Array::filled(n, 0.0);")
 	if need_z:
-		lines.append("\tlet zs = [];")
+		lines.append("\tlet z = std::num::Array::filled(n, 0.0);")
 	if need_c:
-		lines.append("\tlet cs = [];")
+		lines.append("\tlet c = std::num::Array::filled(n, 0.0);")
 	lines += [
 		"\tlet i = 0;",
 		"\twhile i < n {",
-		"\t\txs.push(((i * 37 % 64) as f64) * 0.25 - 8.0);",
+		"\t\tx[i] = ((i * 37 % 64) as f64) * 0.25 - 8.0;",
 	]
 	if need_y:
-		lines.append("\t\tys.push(((i * 11 % 32) as f64) * 0.5 - 8.0);")
-	if need_z:
-		lines.append("\t\tzs.push(0.0);")
-	if need_c:
-		lines.append("\t\tcs.push(0.0);")
+		lines.append("\t\ty[i] = ((i * 11 % 32) as f64) * 0.5 - 8.0;")
 	lines += [
 		"\t\ti += 1;",
 		"\t}",
-		"\tlet x = std::num::Array::from_f64_vec(xs);",
 	]
-	if need_y:
-		lines.append("\tlet y = std::num::Array::from_f64_vec(ys);")
-	if need_z:
-		lines.append("\tlet z = std::num::Array::from_f64_vec(zs);")
-	if need_c:
-		lines.append("\tlet c = std::num::Array::from_f64_vec(cs);")
 	lines += [
 		"\tlet total = 0.0;",
 		"\tlet pass = 0;",
@@ -842,7 +835,7 @@ def main() -> None:
 		"",
 		"## Build 100M f64 array + one pass: source to process exit (CPU " + str(args.cpu) + ", median ms)",
 		"",
-		f"Median of {args.heavy_blocks} shuffled samples (lower is faster). Deterministic input generation is inside each program and included in the timing. `100M build only` executes the exact same 100M-element fill loop and prints `x[n - 1]`, measuring the array-construction cost directly: at `{args.rev[:8]}`, `rnx` lacks a packed `Array` constructor on `execution` so 100M inputs pass through a boxed `Vec` before `std::num::Array::from_f64_vec`, whereas Scala allocates primitive `new Array[Double](100_000_000)` directly.",
+		f"Median of {args.heavy_blocks} shuffled samples (lower is faster). Deterministic input generation is inside each program and included in the timing. `100M build only` executes the exact same 100M-element fill loop and prints `x[n - 1]`, measuring the array-construction cost directly. `rnx` allocates each input with `std::num::Array::filled(n, 0.0)` and assigns every element, as Scala allocates primitive `new Array[Double](100_000_000)` and assigns. `100M build via Vec` runs the earlier `rnx` route, pushing to a boxed `Vec` and then packing with `std::num::Array::from_f64_vec`; its Scala lanes run the same program as `100M build only`.",
 		"",
 		"| Workload | rnx engine | rnx (ms) | scala run warm (ms) | scala run cold (ms) | java -jar prebuilt (ms) | rnx vs scala warm |",
 		"|---|---|---:|---:|---:|---:|---:|",

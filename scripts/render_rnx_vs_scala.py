@@ -266,7 +266,7 @@ def main(report: Path, out: Path) -> None:
 		SCALA_WARM,
 		f"Scala {fmt_x(build_ratio)} faster build",
 		"100M f64 array construction gap",
-		f"build only: {fmt_compact(b100['rnx'])} rnx (boxed Vec) vs {fmt_compact(b100['warm'])} scala warm",
+		f"build only: {fmt_compact(b100['rnx'])} rnx ({'Array::filled' if any(r['label'] == '100M build via Vec' for r in heavy) else 'boxed Vec'}) vs {fmt_compact(b100['warm'])} scala warm",
 	)
 
 	tw = (R - L - 2 * 18) / 3
@@ -492,7 +492,7 @@ def main(report: Path, out: Path) -> None:
 		lo_ms=100.0,
 		hi_ms=30000.0,
 		ticks=[(100, "100"), (300, "300"), (1000, "1s"), (3000, "3s"), (10000, "10s"), (30000, "30s")],
-		rh=49,
+		rh=343 // len(heavy),
 		name_w=160,
 		highlight_first=True,
 	)
@@ -523,7 +523,11 @@ def main(report: Path, out: Path) -> None:
 	text(
 		L2 + 16,
 		card_y + 62,
-		f"  At rnx {d['rnx_rev']}, std::num::Array has no packed constructor; inputs fill a boxed Vec first.",
+		(
+			f"  At rnx {d['rnx_rev']}, the fill loop (Array::filled, then x[i] = …) still runs interpreted."
+			if any(r["label"] == "100M build via Vec" for r in heavy)
+			else f"  At rnx {d['rnx_rev']}, std::num::Array has no packed constructor; inputs fill a boxed Vec first."
+		),
 		8.9,
 		FAINT,
 	)
