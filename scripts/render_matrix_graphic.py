@@ -84,7 +84,7 @@ def matrix(md: str) -> dict[str, dict[str, float | None]]:
 			row = out.setdefault(cells[0], {})
 			for h, v in zip(header, cells[1:]):
 				row[h] = None if v in ("—", "-", "") else float(v.replace(",", ""))
-	missing = [(r, w) for r in RUNTIMES for w in WORKLOADS if w not in out.get(r, {})]
+	missing = [(r, w) for r in RUNTIMES if r != 'rnx legacy' or r in out for w in WORKLOADS if w not in out.get(r, {})]
 	assert not missing, f"report lacks {missing[:4]}"
 	return out
 
@@ -116,7 +116,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	samples = re.search(r"median of (\d+) samples", md).group(1)
 	data = matrix(md)
 	cols = list(WORKLOADS)
-	field = [r for r in RUNTIMES if r not in VARIANTS]
+	rows = [r for r in RUNTIMES if r in data]
+	field = [r for r in rows if r not in VARIANTS]
 	others = [r for r in field if r != "rnx"]
 
 	def rank(w: str) -> tuple[int, int]:
@@ -203,8 +204,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		text(L + name_w + j * cw + 8, y0 + 23, WORKLOADS[w], 10.5, MUTED, weight="bold")
 	lo, hi = math.log10(1), math.log10(5000)
 	rh = 44
-	best = {w: min(data[r][w] for r in RUNTIMES if data[r][w] is not None) for w in cols}
-	for i, r in enumerate(RUNTIMES):
+	best = {w: min(data[r][w] for r in rows if data[r][w] is not None) for w in cols}
+	for i, r in enumerate(rows):
 		y = y0 + 36 + i * rh
 		is_rnx = r.startswith("rnx")
 		if r == "rnx":
@@ -228,7 +229,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			rect(x, y + 30, full, 4, GRID, radius=2)
 			frac = max(0.02, min(1.0, (math.log10(v) - lo) / (hi - lo)))
 			rect(x, y + 30, full * frac, 4, ACCENT if r == "rnx" else NEUTRAL, radius=2, z=2)
-	tb = y0 + 36 + len(RUNTIMES) * rh
+	tb = y0 + 36 + len(rows) * rh
 	rect(L, tb, R - L, 40, PANEL)
 	text(L + 14, tb + 17, "rnx's place", 10.5, MUTED, weight="bold")
 	short = [f"{n} on {WORKLOADS[w]}" for w, (_, n) in ranks.items() if n != len(field)]
@@ -241,7 +242,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	fy = tb + 44
 	rect(L, fy - 22, R - L, 1, GRID)
 	text(L, fy, f"Each sample is one fresh process from source file to exit, every process pinned to one CPU, every output checked. Compiled rows include the compile.", 10.5, MUTED)
-	text(L, fy + 20, "The two rnx variants are the same binary with --native=off or the old engine; they are not counted in rnx's place. — = not measured.", 10.5, MUTED)
+	text(L, fy + 20, "The ranking excludes alternate rnx modes. A dash marks an unmeasured cell.", 10.5, MUTED)
 	text(L, fy + 40, f"Full tables, method and versions: {report.as_posix()}", 10.5, MUTED)
 
 	H = fy + 60

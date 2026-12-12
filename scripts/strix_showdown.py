@@ -43,7 +43,7 @@ def thermal(cpu: int) -> dict:
 def build_rnx(rnx_src: Path, target: Path, base_env: dict) -> Path:
     env = dict(base_env, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
     subprocess.run(
-        ["cargo", "+1.98.1", "build", "--locked", "--release", "--bin", "rnx"],
+        ["cargo", "+1.100.1", "build", "--locked", "--release", "--bin", "rnx"],
         cwd=rnx_src,
         env=env,
         check=True,
@@ -129,7 +129,6 @@ def main() -> None:
     for label, flags in [
         ("rnx", []),
         ("rnx native off", ["--native=off"]),
-        ("rnx legacy", ["--engine=legacy"]),
     ]:
         runtimes[label] = dict(
             lang="rune",

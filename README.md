@@ -3,66 +3,73 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
-![SIMD crumble on strix, rnx 5860be67, one CPU, at 10M elements, where every array is larger than the cache. ADRs 0420 and 0421 change project-file routing, not kernels, and no rnx kernel moved beyond run-to-run spread since 03a1cbc6; the largest move was cumsum at 10M, 0.68 to 0.65 ns per element. The in-cache row reads 1.0 times scalar C for sum, 1.3 for dot, 0.5 for count, 1.7 for filtered, 2.1 for axpy, 2.3 for fused and 1.1 for cumsum. At 10M rnx leads the Python stack on filtered, axpy, fused and cumsum. In the filter, expression and sum pipeline at 10M rows with about half the rows kept, rnx's fused loop takes 4.52 ns per row; C with 1,024-row crumbs takes 1.38, polars streaming 1.63 and DuckDB 2.45. The fastest contender in each kernel is marked: numpy for dot, polars for sum and its cached count, rnx for cumsum this run, and SIMD C for the rest. Full tables are in the linked report.](results/simd-crumble-2026-12-07-5860be67.png)
+![SIMD crumble on strix. December 12 kernels and unchanged December 7 pipeline results.](results/simd-crumble-2026-12-12-ae5e5175.png)
 
 ## Current cross-runtime matrix
 
-![Source to exit on strix, rnx 5860be67, one CPU, December 7, 2026: milliseconds from source file to process exit, median of 12 samples, for rnx and 11 other runtimes across 11 workloads. rnx is faster than Python on 10 of the 11 workloads, slower only on AWFY Permute (22.3 ms against 15.2), and 3.2 times faster than Python on 1M i64 append (32.7 ms against 104). rnx is the fastest runtime on List bool (9.38 ms) and 1M bool append (33.1 ms); LuaJIT is fastest on fib, numeric calls, sieve, permute, List i64 and 1M i64, Lua 5.4 on Print 42 and loops, and Bun on 10k JSON. rnx places between 1st and 7th of 12 across the workloads. Kotlin and Scala, which include their compile, take 2.2 to 3.6 seconds per run. Full tables are below.](results/source-to-completion-2026-12-07.png)
+![Rnx and 11 other runtime configurations on strix. rnx beat Python on 10 of 11 workloads and led 1M Boolean append.](results/source-to-completion-2026-12-12.png)
 
-Measured on Strix (Intel Core i9-14900K) on December 7, 2026, using published rnx `5860be67`. Values are **milliseconds from source to exit, median of 12 shuffled samples**, with all processes pinned to CPU 4 and zero thermal throttles. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. Deno is deprecated and omitted; a dash marks an unmeasured cell.
+Measured on strix (Intel Core i9-14900K) on December 12, 2026, with published rnx `ae5e5175`. Each cell shows **milliseconds from source to exit**, the median of 12 shuffled samples on CPU 4. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. A dash marks an unmeasured cell. The file runner no longer accepts `--engine=legacy`, so that row ends with the December 7 report.
 
 | Runtime | Print 42 | 10k JSON | Fib | Loops | Numeric calls | AWFY Sieve | AWFY Permute |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 5.31 | 19.66 | 14.41 | 6.80 | 7.01 | 8.48 | 22.30 |
-| rnx native off | 5.32 | 19.56 | 22.19 | 9.72 | 12.73 | 14.81 | 39.66 |
-| rnx legacy | 4.63 | 13.85 | 31.98 | 19.93 | 25.53 | 33.49 | 70.47 |
-| LuaJIT | 1.73 | 13.89 | 2.34 | 2.91 | 2.80 | 2.45 | 3.41 |
-| Lua 5.4 | 1.68 | 29.56 | 6.28 | 2.67 | 4.33 | 3.95 | 11.46 |
-| Bun | 3.25 | 4.78 | 6.43 | 4.93 | 7.42 | 4.92 | 6.03 |
-| Node | 12.32 | 15.54 | 13.85 | 14.53 | 14.36 | 15.50 | 16.57 |
-| Python | 7.64 | 22.91 | 14.71 | 11.53 | 12.75 | 11.54 | 15.15 |
-| Julia | 101.97 | 276.51 | 119.52 | 118.76 | 120.73 | 124.77 | 128.64 |
-| Perl | 2.09 | 48.87 | 29.18 | 6.20 | 14.06 | 9.89 | 19.28 |
-| Haskell (runghc) | 67.88 | — | 194.69 | 150.34 | 183.93 | 197.14 | 281.31 |
-| Haskell (GHC -O2, build + run) | 241.95 | — | 283.14 | 283.03 | 284.56 | 303.06 | 322.74 |
-| Kotlin | 2,758.31 | 3,103.76 | 3,539.36 | 3,554.47 | 3,551.66 | 3,543.73 | 3,573.75 |
-| Scala | 2,211.34 | 2,848.09 | 3,002.72 | 3,029.01 | 3,012.38 | 3,040.79 | 3,015.67 |
+| rnx | 5.73 | 19.75 | 14.40 | 6.75 | 6.87 | 8.53 | 22.73 |
+| rnx native off | 5.32 | 19.53 | 21.85 | 9.68 | 12.24 | 14.99 | 38.86 |
+| LuaJIT | 1.75 | 14.08 | 2.29 | 2.83 | 2.78 | 2.40 | 2.95 |
+| Lua 5.4 | 1.67 | 29.59 | 6.31 | 2.64 | 4.30 | 4.01 | 11.33 |
+| Bun | 3.35 | 4.54 | 6.04 | 6.02 | 7.10 | 5.06 | 6.05 |
+| Node | 12.40 | 15.50 | 13.75 | 14.21 | 14.15 | 15.28 | 16.69 |
+| Python | 7.45 | 22.67 | 14.76 | 11.35 | 12.88 | 11.56 | 15.10 |
+| Julia | 100.67 | 276.04 | 119.22 | 118.61 | 120.74 | 124.76 | 128.78 |
+| Perl | 2.08 | 49.15 | 29.36 | 6.15 | 13.92 | 9.87 | 19.12 |
+| Haskell (runghc) | 68.58 | — | 196.04 | 150.37 | 184.29 | 198.10 | 282.40 |
+| Haskell (GHC -O2) | 242.64 | — | 281.97 | 283.60 | 284.01 | 302.53 | 322.51 |
+| Kotlin | 2,763.01 | 3,120.12 | 3,571.80 | 3,548.63 | 3,542.47 | 3,563.02 | 3,549.46 |
+| Scala | 2,243.10 | 2,852.11 | 3,032.79 | 3,050.58 | 3,028.81 | 3,038.00 | 3,030.25 |
 
 | Runtime | List i64 | List bool | 1M i64 | 1M bool |
 |---|---:|---:|---:|---:|
-| rnx | 9.58 | 9.38 | 32.70 | 33.11 |
-| rnx native off | 32.22 | 40.87 | 171.80 | 226.70 |
-| rnx legacy | 105.85 | 125.87 | 636.45 | 758.16 |
-| LuaJIT | 3.07 | 9.57 | 8.54 | 41.64 |
-| Lua 5.4 | 17.57 | 17.90 | 97.99 | 101.24 |
-| Bun | 10.70 | 11.81 | 32.04 | 34.84 |
-| Node | 20.73 | 21.13 | 55.51 | 58.19 |
-| Python | 23.28 | 22.34 | 104.49 | 100.75 |
-| Julia | 146.71 | 144.28 | 147.29 | 143.45 |
-| Perl | 20.68 | 20.86 | 126.46 | 120.63 |
-| Haskell (runghc) | 555.74 | 579.81 | 2,969.36 | 3,100.02 |
-| Haskell (GHC -O2, build + run) | 326.56 | 321.84 | 332.88 | 329.02 |
-| Kotlin | 3,584.35 | 3,592.20 | 3,579.67 | 3,582.43 |
-| Scala | 3,066.96 | 3,039.37 | 3,065.97 | 3,065.28 |
+| rnx | 9.28 | 9.44 | 33.00 | 32.57 |
+| rnx native off | 32.00 | 40.64 | 170.04 | 224.63 |
+| LuaJIT | 3.08 | 6.87 | 8.55 | 41.70 |
+| Lua 5.4 | 17.56 | 17.96 | 98.19 | 101.20 |
+| Bun | 10.14 | 10.02 | 31.17 | 36.20 |
+| Node | 20.53 | 21.18 | 55.00 | 57.40 |
+| Python | 22.92 | 22.40 | 104.34 | 100.07 |
+| Julia | 146.60 | 143.84 | 146.79 | 143.65 |
+| Perl | 20.84 | 20.93 | 124.70 | 119.81 |
+| Haskell (runghc) | 558.69 | 583.09 | 2,974.57 | 3,108.83 |
+| Haskell (GHC -O2) | 326.75 | 322.57 | 333.07 | 329.22 |
+| Kotlin | 3,574.53 | 3,581.42 | 3,597.66 | 3,594.17 |
+| Scala | 3,034.10 | 3,049.83 | 3,051.58 | 3,064.90 |
 
-Each sample starts with a source file and ends when the program exits (`rnx` uses its pre-installed engine image in `XDG_CACHE_HOME`, matching how the other runtimes live installed on disk). On AWFY Sieve, rnx took **8.48 ms**, Perl **9.89 ms**, Python **11.54 ms**, Node **15.50 ms**, Julia **124.77 ms**, Haskell via runghc **197.14 ms**, and a fresh optimized GHC build plus execution **303.06 ms**. On 1M bool append, rnx led the entire field at **33.11 ms** (ahead of Bun at 34.84 ms and LuaJIT at 41.64 ms). No rnx cell moved by more than 2% since November 30: the records since then sped up float and packed-array loops, which none of these workloads runs. The graphic is rendered by [`scripts/render_matrix_graphic.py`](scripts/render_matrix_graphic.py) from the report. [Full December 7 Strix report](results/source-to-completion-2026-12-07.md)
+rnx finished faster than Python on 10 of 11 workloads. AWFY Permute was the exception at 22.73 ms for rnx and 15.10 ms for Python. rnx led the 1M Boolean append at 32.57 ms, ahead of Bun at 36.20 ms. LuaJIT led Boolean list iteration at 6.87 ms. Compiled rows include compilation. [Full report and versions](results/source-to-completion-2026-12-12.md) · [Graphic renderer](scripts/render_matrix_graphic.py)
 
-Previous snapshots: [November 30 source-to-completion report](results/source-to-completion-2026-11-30.md) (published rnx `c962006f`), [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
+Previous snapshots: [December 7](results/source-to-completion-2026-12-07.md), [November 30 source-to-completion report](results/source-to-completion-2026-11-30.md) (published rnx `c962006f`), [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
+
+## rnx and Scala 3
+
+On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction.
 
 ## SIMD crumble
 
-Vector work across rnx, the Python data stack, DuckDB and C, measured apart from the matrix above (rnx ADR 0401). A crumb is the small, cache-resident batch of rows that moves through an arithmetic pipeline; the crumbler is the part of an engine that drives each primitive over one crumb at a time. It is a progress table: the same kernels at each published rnx commit, losing cells included.
+December 12 kernel medians in ns per element at 10M elements on strix CPU 4, rnx `ae5e5175`. Lower is faster. Polars and PyArrow may reuse cached counts.
 
-ns per element at 10M elements (arrays larger than the cache) on strix, rnx `5860be67`, one CPU:
-
-| | sum | dot | count | filtered | axpy | fused | cumsum |
+| Contender | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 0.507 | 0.648 | 0.0873 | 0.665 | 0.831 | 1.33 | 0.645 |
-| numpy | 0.304 | 0.457 | 0.0245 | 2.62 | 1.47 | 1.81 | 2.12 |
-| polars | 0.265 | 1.01 | <0.0001 | 1.01 | 1.33 | 1.46 | 2.50 |
-| C SIMD-enabled | 0.304 | 0.497 | 0.178 | 0.318 | 0.600 | 0.756 | 0.720 |
+| rnx | 0.485 | 0.608 | 0.089 | 0.635 | 0.637 | 0.785 | 0.644 |
+| rnx native off | 37.1 | 51 | 37.2 | 57.4 | 63.9 | 68.9 | 48.4 |
+| numpy | 0.325 | 0.459 | 0.0245 | 2.61 | 1.47 | 1.78 | 2.14 |
+| pyarrow | 0.391 | 1.16 | 0.0029 | 1.77 | 1.41 | 1.53 | 1.63 |
+| pandas | 0.72 | 0.468 | 0.272 | 4.6 | 2.42 | 2.6 | 3.52 |
+| polars | 0.268 | 0.983 | 1.73e-05 | 0.972 | 1.32 | 1.48 | 2.45 |
+| Python | 3.25 | 16.6 | 1.42 | 11.1 | 27.8 | 27.5 | 18.7 |
+| C scalar | 0.54 | 0.651 | 0.178 | 0.565 | 0.777 | 0.86 | 0.717 |
+| C SIMD | 0.302 | 0.499 | 0.178 | 0.321 | 0.597 | 0.759 | 0.719 |
 
-rnx runs every primitive kernel and the fused pipeline natively, each primitive over a proven prefix. Since ADRs 0418 and 0419 `cumsum` and `axpy` store each tile of a large write straight into the destination array instead of copying it through scratch, `axpy` after a proof that each row reads its old value once and stores once, and a malformed native exit stops the invocation with an internal error instead of replaying. ADRs 0420 and 0421 since then change how project files are routed, not kernels, and no rnx cell moved beyond run-to-run spread. At 10M `axpy` takes 0.831 ns per element, level with scalar C's 0.779 and ahead of numpy, pyarrow and polars. In cache rnx takes 1.0 times scalar C on `sum`, 1.3 on `dot`, 0.50 on `count`, 1.7 on `filtered`, 2.1 on `axpy`, 2.3 on `fused` and 1.1 on `cumsum`. At 10M rnx leads the Python stack on `filtered`, `axpy`, `fused` and `cumsum`. At 10M strix's hardware prefetcher is bimodal from run to run, so 10M cells carry more round-to-round spread than smaller sizes, and each window spans at least its setup time (see the [variance write-up](results/simd-crumble-10m-variance-2026-12-06.md)). Polars and pyarrow may count from a cached result, so their `count` cells are not fresh scans. In the pipeline group (filter, expression, sum) at 10M rows and about 50% selected, rnx's fused loop took 4.52 ns per row; the SIMD-enabled C build took 1.38 with 1,024-row crumbs, 2.73 with a fused loop and 2.98 with whole-column intermediates. [Full report](results/simd-crumble-2026-12-07-5860be67.md) · [previous report, `03a1cbc6`](results/simd-crumble-2026-12-07-03a1cbc6.md) · [harness](scripts/simd_crumble/)
+At 10M elements, rnx AXPY fell from 0.831 to 0.637 ns per element and fused fell from 1.33 to 0.785 since [December 7](results/simd-crumble-2026-12-07-5860be67.md). The SIMD-enabled C build measured 0.597 and 0.759 respectively. These snapshots span several engine changes and include run-to-run variation.
+
+Pipeline tables and bars are unchanged from December 7 at `5860be67`. [Full report](results/simd-crumble-2026-12-12-ae5e5175.md) · [December 7 at `03a1cbc6`](results/simd-crumble-2026-12-07-03a1cbc6.md) · [Harness](scripts/simd_crumble/)
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233

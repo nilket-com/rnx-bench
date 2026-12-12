@@ -107,7 +107,7 @@ def primitive(md: str, size: str = PRIMITIVE_SIZE) -> dict[str, list[float]]:
 
 def pipeline_at(md: str) -> dict[str, float]:
 	"""The 10M-row, 50%-kept pipeline column, by row name."""
-	pipe = table_after(md, "## Pipeline group · rnx `" + commit_of(md) + "`")
+	pipe = table_after(md, next(line for line in md.splitlines() if line.startswith("## Pipeline group · rnx ")))
 	col = next(i for i, h in enumerate(pipe[0]) if h.startswith("10,000,000 rows, about 50%")) - 1
 	return {r[0]: number(r[1:][col]) for r in pipe[1:] if r[1:][col][:1].isdigit()}
 
@@ -124,6 +124,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	host = re.search(r"Host (\w+), CPU (\d+)", md)
 	values = primitive(md)
 
+	prior = re.search(r"^## Pipeline group .*unchanged from ([0-9-]+)", md, re.M)
+	archive = f"Unchanged from {prior[1]}" if prior else ""
 	prow = pipeline_at(md)
 	pipeline = sorted(((PIPELINE_ROWS[k], prow[k], k.startswith("rnx")) for k in PIPELINE_ROWS), key=lambda t: t[1])
 
@@ -169,7 +171,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		for size, short in ((PRIMITIVE_SIZE, PRIMITIVE_SHORT), (CACHE_SIZE, CACHE_SHORT)):
 			old, new = primitive(pmd, size)["rnx"], primitive(md, size)
 			moves += [(old[i] / new["rnx"][i], f"{k.upper() if k == 'axpy' else k} at {short}", old[i], new["rnx"][i], new["numpy"][i], "ns") for i, k in enumerate(KERNELS)]
-		moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
+		if not prior:
+			moves.append((pipeline_at(pmd)["rnx fused"] / prow["rnx fused"], "rnx pipeline", pipeline_at(pmd)["rnx fused"], prow["rnx fused"], prow["numpy"], "ns/row"))
 		gain, what, before, after, numpy_v, unit = max(moves)
 		if gain < MOVE_FLOOR:
 			middle = ("no change", f"rnx kernels since {commit_of(pmd)}", f"largest: {what}, {fmt(before)} → {fmt(after)}")
@@ -180,7 +183,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	tiles = [
 		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  {PRIMITIVE_SHORT} elements"),
 		middle,
-		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
+		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", archive or f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
 	]
 	tw = (R - L - 2 * 16) / 3
 	for i, (big, label, sub) in enumerate(tiles):
@@ -235,12 +238,12 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	for j, (r, c) in enumerate(zip(cache["rnx"], cache["C scalar"])):
 		text(L + name_w + j * cw + 12, tb + 26, f"{r / c:.1f}×", 12, INK, family=MONO, weight="bold")
 	tb += 40
-	text(L, tb + 22, ROUTES, 10.5, MUTED)
+	text(L, tb + 22, "This refresh covers primitive kernels only." if prior else ROUTES, 10.5, MUTED)
 
 	# Pipeline bars.
 	top = tb + 74
 	text(L, top, "Filter → expression → sum  ·  10M rows, about 50% kept", 17, weight="bold")
-	text(L, top + 22, "ns per row   ↓ lower is faster   log scale   ★ fastest", 10.5, ACCENT, family=MONO)
+	text(L, top + 22, (archive + "   ·   " if prior else "") + "ns per row   ↓ lower is faster   log scale   ★ fastest", 10.5, ACCENT, family=MONO)
 	top += 20
 	label_w = 290
 	bx, bw = L + label_w, R - L - label_w - 70

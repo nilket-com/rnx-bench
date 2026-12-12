@@ -136,6 +136,7 @@ def parse_report(md: str) -> dict:
 				"engine": r[1],
 				"rnx": num(r[2]),
 				"scala": num(r[3]),
+				"factor": r[4].split()[-2],
 			}
 		)
 
@@ -473,9 +474,9 @@ def main(report: Path, out: Path) -> None:
 		text(c_rn_tp, y2 + rh2 * 0.60, rn_lbl, 9.5, BEST if rnx_win else INK, weight="bold" if rnx_win else "normal", family=MONO, ha="right")
 		text(c_sc_tp, y2 + rh2 * 0.60, sc_lbl, 9.5, BEST if not rnx_win else MUTED, weight="bold" if not rnx_win else "normal", family=MONO, ha="right")
 		if rnx_win:
-			text(c_ratio, y2 + rh2 * 0.60, f"rnx {r['scala'] / r['rnx']:.2f}×", 9.0, ACCENT, weight="bold", family=MONO, ha="right")
+			text(c_ratio, y2 + rh2 * 0.60, f"rnx {r['factor']}", 9.0, ACCENT, weight="bold", family=MONO, ha="right")
 		else:
-			text(c_ratio, y2 + rh2 * 0.60, f"JIT {r['rnx'] / r['scala']:.2f}×", 9.0, SCALA_WARM, weight="bold", family=MONO, ha="right")
+			text(c_ratio, y2 + rh2 * 0.60, f"JIT {r['factor']}", 9.0, SCALA_WARM, weight="bold", family=MONO, ha="right")
 		y2 += rh2
 
 	g2_bot = y2
