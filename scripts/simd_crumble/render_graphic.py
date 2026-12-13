@@ -125,9 +125,13 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	values = primitive(md)
 
 	prior = re.search(r"^## Pipeline group .*unchanged from ([0-9-]+)", md, re.M)
+	carried = re.search(r"^## Primitive group · rnx `([0-9a-f]{8})` · unchanged from ([0-9-]+)", md, re.M)
 	archive = f"Unchanged from {prior[1]}" if prior else ""
 	prow = pipeline_at(md)
-	pipeline = sorted(((PIPELINE_ROWS[k], prow[k], k.startswith("rnx")) for k in PIPELINE_ROWS), key=lambda t: t[1])
+	rows = PIPELINE_ROWS
+	if carried:
+		rows = {**rows, "C SIMD crumb128": "C, 128-row crumbs", "polars-eager": "polars eager"}
+	pipeline = sorted(((rows[k], prow[k], k.startswith("rnx")) for k in rows), key=lambda t: t[1])
 
 	W, H = 1040, 1640
 	fig = Figure(figsize=(W / 100, H / 100), dpi=200, facecolor=SURFACE)
@@ -155,7 +159,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	rect(L, 21, 90, 3.5, ACCENT)
 	text(L, 82, "SIMD crumble", 30, weight="bold")
 	text(L, 112, f"rnx against the Python data stack and C  ·  {host.group(1)}, one CPU  ·  {date}", 12, MUTED)
-	text(R, 66, "rnx", 11, MUTED, family=MONO, ha="right")
+	text(R, 66, "rnx pipeline" if carried else "rnx", 11, MUTED, family=MONO, ha="right")
 	text(R, 96, commit, 19, ACCENT, weight="bold", family=MONO, ha="right")
 
 	# Hero tiles: the best native cell, the worst gap, and the crumb result.
@@ -164,7 +168,14 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	axpy = values["rnx"][KERNELS.index("axpy")]
 	npaxpy = values["numpy"][KERNELS.index("axpy")]
 	crumb = dict((k, v) for k, v, _ in pipeline)
-	if previous:
+	if carried and not previous:
+		middle = (f"{fmt(prow['rnx fused'])} ns", "rnx fused pipeline", "10M rows, 50% kept")
+	elif carried and previous:
+		pmd = previous.read_text()
+		before = pipeline_at(pmd)["rnx fused"]
+		after = prow["rnx fused"]
+		middle = (f"{before / after:.1f}× faster", f"rnx pipeline since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} ns/row  ·  10M, 50% kept")
+	elif previous:
 		# The largest rnx speedup since the previous report: a primitive kernel or the fused pipeline.
 		pmd = previous.read_text()
 		moves = []
@@ -190,13 +201,13 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		x = L + i * (tw + 16)
 		rect(x, 140, tw, 112, PANEL, radius=6)
 		rect(x, 140, 4, 112, ACCENT if i < 2 else NEUTRAL)
-		text(x + 22, 196, big, 30, ACCENT if i < 2 else INK, weight="bold")
+		text(x + 22, 196, big, 25 if carried and i == 1 else 30, ACCENT if i < 2 else INK, weight="bold")
 		text(x + 22, 222, label, 12.5, INK, weight="bold")
 		text(x + 22, 241, sub, 10.5, MUTED)
 
 	# Primitive table.
 	top = 300
-	text(L, top, f"Primitive kernels  ·  {PRIMITIVE_SIZE} elements", 17, weight="bold")
+	text(L, top, f"Primitive kernels  ·  {PRIMITIVE_SIZE} elements" + (f"  ·  {carried[1]} (unchanged)" if carried else ""), 17, weight="bold")
 	text(L, top + 22, "ns per element   ↓ lower is faster   bars: log scale   ★ fastest", 10.5, ACCENT, family=MONO)
 	name_w = 168
 	cw = (R - L - name_w) / len(KERNELS)
@@ -238,7 +249,10 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	for j, (r, c) in enumerate(zip(cache["rnx"], cache["C scalar"])):
 		text(L + name_w + j * cw + 12, tb + 26, f"{r / c:.1f}×", 12, INK, family=MONO, weight="bold")
 	tb += 40
-	text(L, tb + 22, "This refresh covers primitive kernels only." if prior else ROUTES, 10.5, MUTED)
+	note = "This refresh covers primitive kernels only." if prior else ROUTES
+	if carried:
+		note = f"Primitive kernels unchanged from {carried[2]} at {carried[1]}. Only the pipeline was measured at {commit}."
+	text(L, tb + 22, note, 10.5, MUTED)
 
 	# Pipeline bars.
 	top = tb + 74

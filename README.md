@@ -3,7 +3,7 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
-![SIMD crumble on strix. December 12 kernels and unchanged December 7 pipeline results.](results/simd-crumble-2026-12-12-ae5e5175.png)
+![SIMD crumble on strix. December 12 pipeline at 7bb75d49 and unchanged kernels at ae5e5175.](results/simd-crumble-2026-12-12-7bb75d49.png)
 
 ## Current cross-runtime matrix
 
@@ -53,7 +53,7 @@ On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kern
 
 ## SIMD crumble
 
-December 12 kernel medians in ns per element at 10M elements on strix CPU 4, rnx `ae5e5175`. Lower is faster. Polars and PyArrow may reuse cached counts.
+Unchanged December 12 kernel medians in ns per element at 10M elements on strix CPU 4, rnx `ae5e5175`. Lower is faster. Polars and PyArrow may reuse cached counts.
 
 | Contender | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -69,7 +69,9 @@ December 12 kernel medians in ns per element at 10M elements on strix CPU 4, rnx
 
 At 10M elements, rnx AXPY fell from 0.831 to 0.637 ns per element and fused fell from 1.33 to 0.785 since [December 7](results/simd-crumble-2026-12-07-5860be67.md). The SIMD-enabled C build measured 0.597 and 0.759 respectively. These snapshots span several engine changes and include run-to-run variation.
 
-Pipeline tables and bars are unchanged from December 7 at `5860be67`. [Full report](results/simd-crumble-2026-12-12-ae5e5175.md) · [December 7 at `03a1cbc6`](results/simd-crumble-2026-12-07-03a1cbc6.md) · [Harness](scripts/simd_crumble/)
+**December 12 pipeline at `7bb75d49`.** At 10M rows and 50% selected, rnx fused had the lowest median at **1.20 ns per row**, down from 4.52 on December 7. C SIMD with 128-row crumbs took 1.30, Polars lazy 1.66 and DuckDB 2.46. At 5% selected, Polars lazy led at 0.774 and rnx fused took 1.21.
+
+[Full report](results/simd-crumble-2026-12-12-7bb75d49.md) · [December 7 pipeline](results/simd-crumble-2026-12-07-5860be67.md) · [Harness](scripts/simd_crumble/)
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233
