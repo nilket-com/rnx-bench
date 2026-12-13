@@ -5,6 +5,12 @@ rerunnable harnesses, output checks and retained results.
 
 ![SIMD crumble on strix. December 12 pipeline at 7bb75d49 and unchanged kernels at ae5e5175.](results/simd-crumble-2026-12-12-7bb75d49.png)
 
+## Multi-core sum and dot
+
+![Multi-core x.sum() and x.dot(y) on strix at d7442315: rnx matched an OpenMP C reduction at 100M elements.](results/multicore-2026-12-13-d7442315.png)
+
+On strix at `d7442315`, with 14 logical CPUs shared by every multi-core contender, rnx `x.sum()` took 0.134 ns per element at 100M and `x.dot(y)` 0.269, against 0.132 and 0.270 for an OpenMP C reduction, about 60 GB/s. On one CPU, rnx took 0.295 and 0.482. [Full report](results/multicore-2026-12-13-d7442315.md) · [Harness](scripts/simd_crumble/multicore.py)
+
 ## Current cross-runtime matrix
 
 ![Rnx and 11 other runtime configurations on strix. rnx beat Python on 10 of 11 workloads and led 1M Boolean append.](results/source-to-completion-2026-12-12.png)
