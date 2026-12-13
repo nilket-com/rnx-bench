@@ -233,7 +233,7 @@ def main() -> None:
 	py = str(args.python)
 
 	contenders = [f"C {b} {s}" for b in C_BUILDS for s in STRATEGIES]
-	contenders += ["rnx fused", "rnx native off fused"] + [f"rnx {s}" for s in STRATEGIES if s != "fused"]
+	contenders += ["rnx fused"]
 	contenders += LIBRARIES
 	if args.only:
 		keep = set(args.only.split(","))
@@ -387,7 +387,7 @@ def render(r: dict) -> str:
 		"",
 		"rnx Column (Polars adapter) is unavailable for this workload. The prepared column interface maps equal-length inputs to one row-preserving output. It cannot carry a selection into downstream arithmetic and reduction within the same crumb pipeline. An adapter that delegated the filter and the sum to Polars would be a separately labeled mixed execution path, not the crumbler running the workload.",
 		"",
-		"Routes of the rnx rows at this commit, from an instrumented native-entry witness outside the timed runs: `rnx fused` runs natively, every pass inside one enclosing native region that reads the three packed arrays (ADR 0404); `rnx native off fused` is the same source with native code disabled; `rnx element` compiles to the execution core, but its loops run interpreted because the native region refuses the scalar call to a user function in the loop body; the three crumb sources and the whole-column source (`rnx crumb128`, `rnx crumb1024`, `rnx crumb8192`, `rnx column`) fall back to the legacy engine, because the execution core's frontend refuses a packed array passed to a user function.",
+		"Routes of the rnx rows at this commit, from an instrumented native-entry witness outside the timed runs: `rnx fused` runs natively, every pass inside one enclosing native region that reads the three packed arrays (ADR 0404).",
 		"",
 		"C live scratch per strategy (selection vector of 4-byte row indices and three 8-byte intermediates per crumb): "
 		+ ", ".join(f"{k.split('|')[0]} at {int(k.split('|')[1]):,} rows {v:,} bytes" for k, v in r["c_scratch_bytes"].items() if v),

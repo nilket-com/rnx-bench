@@ -210,7 +210,7 @@ def reusable_counts(prev: dict, rev: str, versions: dict) -> dict:
 	"""Pass counts from an earlier RESULT.json that still fit this run.
 
 	Only the same host qualifies. A contender keeps its counts while its program is unchanged:
-	rnx and rnx native off at the same revision, the Python stack at the same versions, C at the
+	rnx at the same revision, the Python stack at the same versions, C at the
 	same gcc. A cell whose earlier window was short (median 4k - k below max(TARGET_NS, median
 	setup)) or long (any 4k run beyond MAX_RUN_NS) is sized again.
 	"""
@@ -294,8 +294,7 @@ def commander(out: Path, bins: dict, rnx: str, py: str):
 			src = out / "rune" / f"{kernel}-{n}-{passes}{'-full' if full else ''}.rn"
 			if not src.exists():
 				src.write_text(rune_source(kernel, n, passes, full))
-			flags = ["--native=off"] if contender == "rnx native off" else []
-			return [rnx, "--color=never", "run", *flags, "--budget", str(2**40 - 1), str(src)]
+			return [rnx, "--color=never", "run", "--budget", str(2**40 - 1), str(src)]
 		return [py, "-I", contender_py, contender.split()[0].lower(), kernel, str(n), str(passes), *extra]
 
 	return command
@@ -328,7 +327,7 @@ def main() -> None:
 	rnx = str(args.rnx.resolve())
 	py = str(args.python)
 
-	contenders = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
+	contenders = ["rnx", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 	if args.only:
 		keep = set(args.only.split(","))
 		contenders = [c for c in contenders if c in keep]

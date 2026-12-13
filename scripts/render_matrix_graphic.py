@@ -46,12 +46,9 @@ WORKLOADS = {
 	"1M i64": "1M i64",
 	"1M bool": "1M bool",
 }
-# Report row -> graphic row. The two rnx variants are the same binary with a flag; they are
-# drawn for context but do not count as runtimes in the rank row.
+# Report row -> graphic row. Reports may carry the non-native rnx variants; the graphic omits them.
 RUNTIMES = {
 	"rnx": "rnx",
-	"rnx native off": "rnx, native off",
-	"rnx legacy": "rnx, old engine",
 	"LuaJIT": "LuaJIT",
 	"Lua 5.4": "Lua 5.4",
 	"Bun": "Bun",
@@ -64,7 +61,6 @@ RUNTIMES = {
 	"Kotlin": "Kotlin, build + run",
 	"Scala": "Scala, build + run",
 }
-VARIANTS = {"rnx native off", "rnx legacy"}
 # Below this speedup a move is within run-to-run spread.
 MOVE_FLOOR = 1.10
 
@@ -84,7 +80,7 @@ def matrix(md: str) -> dict[str, dict[str, float | None]]:
 			row = out.setdefault(cells[0], {})
 			for h, v in zip(header, cells[1:]):
 				row[h] = None if v in ("—", "-", "") else float(v.replace(",", ""))
-	missing = [(r, w) for r in RUNTIMES if r != 'rnx legacy' or r in out for w in WORKLOADS if w not in out.get(r, {})]
+	missing = [(r, w) for r in RUNTIMES for w in WORKLOADS if w not in out.get(r, {})]
 	assert not missing, f"report lacks {missing[:4]}"
 	return out
 
@@ -117,7 +113,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	data = matrix(md)
 	cols = list(WORKLOADS)
 	rows = [r for r in RUNTIMES if r in data]
-	field = [r for r in rows if r not in VARIANTS]
+	field = rows
 	others = [r for r in field if r != "rnx"]
 
 	def rank(w: str) -> tuple[int, int]:
@@ -212,7 +208,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			rect(L, y, R - L, rh, "#0c1a2c")
 			rect(L, y, 4, rh, ACCENT)
 		rect(L, y + rh - 1, R - L, 1, GRID)
-		text(L + 14, y + 27, RUNTIMES[r], 12, INK if (is_rnx and r not in VARIANTS) else (MUTED if r in VARIANTS else INK), weight="bold" if r == "rnx" else "normal")
+		text(L + 14, y + 27, RUNTIMES[r], 12, INK, weight="bold" if r == "rnx" else "normal")
 		for j, w in enumerate(cols):
 			x = L + name_w + j * cw + 8
 			v = data[r][w]
@@ -242,7 +238,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	fy = tb + 44
 	rect(L, fy - 22, R - L, 1, GRID)
 	text(L, fy, f"Each sample is one fresh process from source file to exit, every process pinned to one CPU, every output checked. Compiled rows include the compile.", 10.5, MUTED)
-	text(L, fy + 20, "The ranking excludes alternate rnx modes. A dash marks an unmeasured cell.", 10.5, MUTED)
+	text(L, fy + 20, "A dash marks an unmeasured cell.", 10.5, MUTED)
 	text(L, fy + 40, f"Full tables, method and versions: {report.as_posix()}", 10.5, MUTED)
 
 	H = fy + 60

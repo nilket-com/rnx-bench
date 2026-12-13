@@ -33,7 +33,7 @@ SANS = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
 
 KERNELS = ["sum", "dot", "count", "filtered", "axpy", "fused", "cumsum"]
-PRIMITIVE_ROWS = ["rnx", "rnx native off", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
+PRIMITIVE_ROWS = ["rnx", "numpy", "pyarrow", "pandas", "polars", "Python", "C scalar", "C SIMD"]
 # Routes at the report's commit, from its native-entry witness (see the report's Provenance).
 # The primitive table drawn: 10M elements, arrays larger than cache, like the pipeline rows.
 PRIMITIVE_SIZE = "10,000,000"
@@ -57,7 +57,6 @@ PIPELINE_ROWS = {
 	"numpy": "numpy",
 	"python": "Python",
 	"rnx fused": "rnx fused (native)",
-	"rnx crumb1024": "rnx crumbs (legacy engine)",
 }
 
 
@@ -261,7 +260,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	top += 20
 	label_w = 290
 	bx, bw = L + label_w, R - L - label_w - 70
-	blo, bhi = math.log10(0.5), math.log10(1000)
+	blo, bhi = math.log10(0.5), math.log10(100)
 	bh = 30
 	y = top + 22
 	fastest = min(v for _, v, _ in pipeline)
@@ -277,7 +276,7 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 		if win:
 			text(bx + w + 8 + 9.5 * len(fmt(v)) + 10, y + 20, "★", 11, BEST)
 		y += bh
-	for tick in (1, 10, 100, 1000):
+	for tick in (1, 10, 100):
 		x = bx + bw * (math.log10(tick) - blo) / (bhi - blo)
 		rect(x, top + 26, 1, y - top - 26, GRID, z=0.5)
 		text(x, y + 16, f"{tick:,}", 9.5, FAINT, family=MONO, ha="center")

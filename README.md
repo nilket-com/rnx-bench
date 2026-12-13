@@ -9,12 +9,11 @@ rerunnable harnesses, output checks and retained results.
 
 ![Rnx and 11 other runtime configurations on strix. rnx beat Python on 10 of 11 workloads and led 1M Boolean append.](results/source-to-completion-2026-12-12.png)
 
-Measured on strix (Intel Core i9-14900K) on December 12, 2026, with published rnx `ae5e5175`. Each cell shows **milliseconds from source to exit**, the median of 12 shuffled samples on CPU 4. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. A dash marks an unmeasured cell. The file runner no longer accepts `--engine=legacy`, so that row ends with the December 7 report.
+Measured on strix (Intel Core i9-14900K) on December 12, 2026, with published rnx `ae5e5175`. Each cell shows **milliseconds from source to exit**, the median of 12 shuffled samples on CPU 4. Lower is faster. Each compute process runs 16 kernel calls, except the million-element lists, which run once. A dash marks an unmeasured cell.
 
 | Runtime | Print 42 | 10k JSON | Fib | Loops | Numeric calls | AWFY Sieve | AWFY Permute |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | rnx | 5.73 | 19.75 | 14.40 | 6.75 | 6.87 | 8.53 | 22.73 |
-| rnx native off | 5.32 | 19.53 | 21.85 | 9.68 | 12.24 | 14.99 | 38.86 |
 | LuaJIT | 1.75 | 14.08 | 2.29 | 2.83 | 2.78 | 2.40 | 2.95 |
 | Lua 5.4 | 1.67 | 29.59 | 6.31 | 2.64 | 4.30 | 4.01 | 11.33 |
 | Bun | 3.35 | 4.54 | 6.04 | 6.02 | 7.10 | 5.06 | 6.05 |
@@ -30,7 +29,6 @@ Measured on strix (Intel Core i9-14900K) on December 12, 2026, with published rn
 | Runtime | List i64 | List bool | 1M i64 | 1M bool |
 |---|---:|---:|---:|---:|
 | rnx | 9.28 | 9.44 | 33.00 | 32.57 |
-| rnx native off | 32.00 | 40.64 | 170.04 | 224.63 |
 | LuaJIT | 3.08 | 6.87 | 8.55 | 41.70 |
 | Lua 5.4 | 17.56 | 17.96 | 98.19 | 101.20 |
 | Bun | 10.14 | 10.02 | 31.17 | 36.20 |
@@ -58,7 +56,6 @@ Unchanged December 12 kernel medians in ns per element at 10M elements on strix 
 | Contender | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | rnx | 0.485 | 0.608 | 0.089 | 0.635 | 0.637 | 0.785 | 0.644 |
-| rnx native off | 37.1 | 51 | 37.2 | 57.4 | 63.9 | 68.9 | 48.4 |
 | numpy | 0.325 | 0.459 | 0.0245 | 2.61 | 1.47 | 1.78 | 2.14 |
 | pyarrow | 0.391 | 1.16 | 0.0029 | 1.77 | 1.41 | 1.53 | 1.63 |
 | pandas | 0.72 | 0.468 | 0.272 | 4.6 | 2.42 | 2.6 | 3.52 |
