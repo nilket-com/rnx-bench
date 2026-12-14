@@ -5,15 +5,13 @@ rerunnable harnesses, output checks and retained results.
 
 ![SIMD crumble on strix. December 12 pipeline at 7bb75d49 and unchanged kernels at ae5e5175.](results/simd-crumble-2026-12-12-7bb75d49.png)
 
-## Multi-core sum and dot
+## Multi-core array operations
 
-![Multi-core x.sum() and x.dot(y) on strix at d7442315: rnx matched an OpenMP C reduction at 100M elements.](results/multicore-2026-12-13-d7442315.png)
+![Optiplex native rnx, Python libraries, C and Java parallel streams at 10M and 100M rows](results/optiplex-multicore-2026-12-14-aac5501e.png)
 
-On strix at `d7442315`, with 14 logical CPUs shared by every multi-core contender, rnx `x.sum()` took 0.134 ns per element at 100M and `x.dot(y)` 0.269, against 0.132 and 0.270 for an OpenMP C reduction, about 60 GB/s. On one CPU, rnx took 0.295 and 0.482. [Full report](results/multicore-2026-12-13-d7442315.md) · [Harness](scripts/simd_crumble/multicore.py)
+On Optiplex at `aac5501e`, native rnx used up to eight threads. At 100M rows, the speedup over rnx pinned to CPU 4 was 2.82× for `x.sum()` and 2.20× for `x.dot(y)`. For writes it was 2.01× for `AXPY` and 2.37× for `Fused`. At 100M, counting matches was 7.44× faster against a scalar and 7.47× faster against a second array. The comparison counts reuse 32,768-row slices across passes. Every row matches at 100M and half match at 10M.
 
-![Multi-core x.sum() and x.dot(y) on optiplex at d7442315: rnx led 100M sum at 0.117 ns and tied C OpenMP on dot at 0.236 ns (68 GB/s).](results/optiplex-multicore-2026-12-13-d7442315.png)
-
-On optiplex (i7-12700K, 8 homogeneous P-cores / 16 logical CPUs, no E-cores online) at `d7442315`, rnx `x.sum()` led 100M at 0.117 ns per element and tied C OpenMP on `x.dot(y)` at 0.236 (68 GB/s; 2.81× and 2.20× over one CPU, 0.5–1.3% spread). [Optiplex report](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
+[Full tables and method](results/optiplex-multicore-2026-12-14-aac5501e.md) · [Reproduce](scripts/simd_crumble/many/README.md) · Earlier sum and dot at `d7442315` on [Strix](results/multicore-2026-12-13-d7442315.md) and [Optiplex](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
 
 ## Current cross-runtime matrix
 
@@ -56,6 +54,8 @@ rnx finished faster than Python on 10 of 11 workloads. AWFY Permute was the exce
 Previous snapshots: [December 7](results/source-to-completion-2026-12-07.md), [November 30 source-to-completion report](results/source-to-completion-2026-11-30.md) (published rnx `c962006f`), [November 19 source-to-completion report](results/source-to-completion-2026-11-19.md) (published rnx `6e96db98`, including Deno and Shared rows), [earlier Strix table](results/language-comparison-2026-11-19.md) (GHC executable launch after compilation), and [November 2 matrix](results/cross-runtime-2026-11-02-c32a6ba7.md) (also covering Ruby, R, and alternate encoders on a different host).
 
 ## rnx and Scala 3
+
+[Multi-core sum and dot against Java parallel streams](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md#java-parallel-streams-on-optiplex-in-december-2026) uses native rnx `aac5501e` on Optiplex. The earlier single-CPU loop measurements follow.
 
 On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
 

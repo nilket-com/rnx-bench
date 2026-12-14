@@ -32,3 +32,13 @@ Size uses up to four pilot pairs per cell. The target wall difference is 1.1–2
 Each timed round shuffles all short and long launches with seed 445 and uses fresh processes. Divide the wall difference by 3kn, take the median of seven slopes and report the range as max/min minus one. Preserve all samples. Reject a missing or nonpositive slope, wrong checksum, failed process or changed freeze. For the paired count, y is a second array filled with 32. A comparison and count run together on every pass. At 10M the repeating input (37i mod 64) gives half hits. At 100M x is filled with 1 and all rows match. The rnx nest runs every pass over one 32,768-row slice before advancing, allowing cache reuse. These are steady-state costs per logical row.
 
 The writer oracle computes the value at p mod n after pass p starting at zero. AXPY carries y forward. Each contender must also match every output element at n=67 after five passes. The scalar C lane participates in correctness checks only. All timed programs use exact dyadic or integer expectations. See suite.expected and the archived controls.jsonl.
+
+## Replay
+
+In a copy of the receipt directory with both group directories, controls.jsonl, versions.json, rnx, witness, witness.patch and a writable src directory, run the following. The report verifies all timed samples, pilot pairs and participation records, and compares the local source hashes with the freeze. The graphic reads the Markdown tables.
+
+```sh
+python3 -B "$M/test_many.py"
+python3 -B "$M/report.py" >optiplex-multicore-2026-12-14-aac5501e.md
+python3 -B "$M/render.py" optiplex-multicore-2026-12-14-aac5501e.md optiplex-multicore-2026-12-14-aac5501e.png
+```

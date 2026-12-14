@@ -138,3 +138,21 @@ Every lane in the main tables is pinned to CPU 4 (including Scala CLI's backgrou
 - **rnx**: `rnx 0.0.0 / rune 0.15.0 (monorepo d7442315419980a9e91a6f89cbe9ecf4a29877fd; engine 6f6d6d9bf29a3c231a0718da7dd42021f2aa3375; dirty=false)` (published `main` `d7442315`).
 - **Scala**: `Scala code runner version: 1.18.0 / Scala version (default): 3.10.1` (official `scala3-3.10.1-x86_64-pc-linux.tar.gz`, verified sha256 `4f5eab46d0b249cd86a51d8046c7c277b849c648856607b74b03d377de7aea53`).
 - **JDK**: `openjdk version "25.0.5.1" 2026-11-17 LTS | OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS) | OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)`.
+
+## Java parallel streams on Optiplex in December 2026
+
+This December 14 Optiplex comparison uses native rnx `aac5501e` and Java parallel streams on Temurin 25.0.5.1+2. Both have CPUs 0–15 available. Native rnx uses up to eight participants. Values are median nanoseconds per element over seven rounds. Spread is max/min minus one. See the [multi-core report](optiplex-multicore-2026-12-14-aac5501e.md) for the pass counts, raw sample hashes and method. Java uses a parallel double stream for sum and a parallel index stream for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
+
+### 10,000,000 elements
+
+| Contender | x.sum() | x.dot(y) | x.sum() spread | x.dot(y) spread | k (1 / 2) |
+|---|---:|---:|---:|---:|---:|
+| rnx | 0.098 | 0.212 | 0.9% | 1.0% | 666 / 222 |
+| Java parallel streams | 0.154 | 0.233 | 4.5% | 4.0% | 264 / 231 |
+
+### 100,000,000 elements
+
+| Contender | x.sum() | x.dot(y) | x.sum() spread | x.dot(y) spread | k (1 / 2) |
+|---|---:|---:|---:|---:|---:|
+| rnx | 0.116 | 0.234 | 0.5% | 1.5% | 44 / 22 |
+| Java parallel streams | 0.148 | 0.248 | 6.0% | 8.4% | 48 / 24 |
