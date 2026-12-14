@@ -1,0 +1,19 @@
+pub fn main(args) {
+	let n = 100000000;
+	let x = std::num::Array::filled(n, 1);
+	let t = 32;
+
+	let total = 0;
+	let pass = 0;
+	while pass < 2 {
+		let j = 0;
+		while j < n {
+			if x[j] < t {
+				total += 1;
+			}
+			j += 1;
+		}
+		pass += 1;
+	}
+	println!("{}", total);
+}
