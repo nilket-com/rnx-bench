@@ -27,7 +27,7 @@ def extract(md):
 					key = row[0],op,n
 					if float(v)<=0 or data.setdefault(key,float(v))!=float(v):
 						raise ValueError(key)
-	if len(data)!=88:
+	if len(data)!=96:
 		raise ValueError('incomplete report')
 	return data
 
@@ -36,7 +36,7 @@ def draw(path,out):
 	data = extract(md)
 	rev = re.search(r'rnx `([0-9a-f]{8})`',md)[1]
 	day = re.search(r'\d{4}-\d{2}-\d{2}',path.name)[0]
-	width,height = 1190,1290
+	width,height = 1190,1370
 	fig = Figure(figsize=(width/100,height/100),dpi=180,facecolor=SURFACE)
 	ax = fig.add_axes([0,0,1,1])
 	ax.set_xlim(0,width)
@@ -57,11 +57,15 @@ def draw(path,out):
 	label(38,106,'Optiplex   /   Core i7-12700K   /   8 physical cores   /   16 logical CPUs',12,MUTED)
 	label(1152,106,day,11,MUTED,False,True,'right')
 	label(38,149,'Median ns per element    ↓  lower is faster',13,INK,True)
-	label(1152,149,'Gold marks the lowest displayed time in each column',11,BEST,False,False,'right')
+	label(1152,149,'Gold marks the lowest time outside the nested rows',11,BEST,False,False,'right')
 	left,step = 254,222
 	y = 176
 	for name,ops in PANELS:
 		lanes = suite.LANES+(['java'] if ops==suite.RED else [])
+		labels = LABELS.copy()
+		if ops==suite.COUNT:
+			lanes = ['entry','cpu4',*suite.LANES[2:],'rnx','one']
+			labels.update(rnx='rnx, repeated scans, cache reuse',one='rnx, nested on CPU 4')
 		box(38,y,1114,96+len(lanes)*32,PANEL,10)
 		label(56,y+32,name,15,INK,True)
 		for i,op in enumerate(ops):
@@ -76,18 +80,24 @@ def draw(path,out):
 		box(left+2*step,y+14,1,69+len(lanes)*32,GRID)
 		for row,lane in enumerate(lanes):
 			yy = y+92+row*32
-			label(56,yy,LABELS[lane],11.5,ACCENT if lane=='rnx' else INK,lane=='rnx')
+			if ops==suite.COUNT and row==7:
+				box(55,yy-16,1080,1,GRID)
+			primary = lane==('entry' if ops==suite.COUNT else 'rnx')
+			title = labels[lane]
+			if ops==suite.COUNT:
+				title = dict(entry='rnx, once per scan',cpu4='rnx, scan on CPU 4',rnx='rnx, cache reuse',one='rnx, nest on CPU 4').get(lane,title)
+			label(56,yy,title,11.5,ACCENT if primary else INK,primary)
 			for col,(op,n) in enumerate((op,n) for op in ops for n in suite.old.SIZES):
 				x = left+step*col+14
-				values = [data[LABELS[k],op,n] for k in lanes]
+				values = [data[labels[k],op,n] for k in lanes]
 				v = values[row]
-				winner = v==min(values)
+				winner = (row<7 and v==min(values[:7])) if ops==suite.COUNT else v==min(values)
 				box(x,yy-5,122,10,GRID,2)
-				box(x,yy-5,max(2,122*v/max(values)),10,ACCENT if lane=='rnx' else NEUTRAL,2)
-				label(x+190,yy,f'{v:.3f}',11.5,BEST if winner else INK,winner or lane=='rnx',True,'right')
+				box(x,yy-5,max(2,122*v/max(values)),10,ACCENT if primary else NEUTRAL,2)
+				label(x+190,yy,f'{v:.3f}',11.5,BEST if winner else INK,winner or primary,True,'right')
 		y += 114+len(lanes)*32
 	label(38,y+8,'Seven rounds per cell. Each column has its own scale. One-CPU rows use CPU 4. Native rnx uses up to eight threads.',11,MUTED)
-	label(38,y+34,'Counts reuse 32,768-row slices across passes in rnx. These figures measure repeated scans. Java uses parallel streams.',11,MUTED)
+	label(38,y+34,'The last two rows show repeated scans. Only the parallel nest reuses 32,768-row slices. Java uses parallel streams.',11,MUTED)
 	fig.savefig(out,facecolor=SURFACE)
 
 if __name__=='__main__':

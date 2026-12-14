@@ -33,7 +33,7 @@ def insert(file,anchor,replacement):
 a="self.native.call_pair(buf, record, inputs).unwrap_or(0)"
 insert('cache.rs',a,'''let proof=self.native.count_code(buf.len()).and_then(|(p,_)| {
 use crate::experimental_native::lower::counts::Bound;
-let (i,b)=p.outer?;
+let Some((i,b))=p.outer else {return Some((buf[p.limit],1))};
 Some((buf[p.limit],match b{Bound::Literal(v)=>v,Bound::Slot(j)=>buf[j]}-buf[i]))
 });
 let v='''+a+''';

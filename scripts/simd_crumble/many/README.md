@@ -42,3 +42,9 @@ python3 -B "$M/test_many.py"
 python3 -B "$M/report.py" >optiplex-multicore-2026-12-14-aac5501e.md
 python3 -B "$M/render.py" optiplex-multicore-2026-12-14-aac5501e.md optiplex-multicore-2026-12-14-aac5501e.png
 ```
+
+## Once-per-scan count comparison
+
+The original first and second sessions used the harness at b3e6dc4. Keep their reduction and writer samples. A third independent session replaces all count cells, using the updated suite and a fresh observer that records standalone serial entry as well. For a replay of the published protocol, keep the clean runner, Java class, C binaries and versions.json from the original build, repeat the observation build from a fresh candidate-source with the updated instrument.py, and use a new scan directory with those files, an empty src directory and the new witness and witness.patch. Run controls, then size, observe and measure with group=counts in scan. Run report.py from the parent. The historical suite and instrument hashes in the first two freezes refer to b3e6dc4.
+
+The two new rnx lanes add a zero-valued update to pass after every full scan. The parallel witness must show one PASSES 1 record and one complete distribution of jobs per pass, each with two to eight active participants. The serial witness must show one SERIAL record per pass with one scan. Both nested rows remain as context. Neither participates in the fastest-time highlight or in the headline scaling calculation. All nine count contenders and both sizes share the new randomized schedule and freshly sized windows.

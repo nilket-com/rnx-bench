@@ -4,7 +4,7 @@ import suite as s
 class TableTests(unittest.TestCase):
 	def test_schedule(self):
 		all_cells = set()
-		for group in s.GROUPS:
+		for group in ("first","second"):
 			cells = s.cells(group)
 			self.assertEqual(len(cells),44)
 			self.assertFalse(all_cells.intersection(cells))
@@ -41,6 +41,10 @@ class TableTests(unittest.TestCase):
 			self.assertEqual(s.expected('dot',n,3,'all'),[3*sum(a*b for a,b in zip(x,y))])
 
 	def test_observer(self):
+		self.assertEqual(len(s.cells("counts")),36)
+		self.assertEqual(s.participation("PASSES 1\nWORK 65536 0 1 [1,1]\n"*3,"entry","pair",65536,3),[2]*3)
+		with self.assertRaises(ValueError):
+			s.participation("PASSES 3\nWORK 65536 0 1 [1,1]","entry","pair",65536,3)
 		self.assertEqual(s.participation('SERIAL 65536 5','one','pair',65536,5),[1]*5)
 		self.assertEqual(s.participation('PASSES 3\nWORK 65536 3 6 [1, 1]','rnx','scalar',65536,3),[2]*3)
 		for bad in ('WRITE 65536 [1,2]','WRITE 65536 [4]','WRITE 65536 [2,2]\nWRITE 65536 [2,2]'):

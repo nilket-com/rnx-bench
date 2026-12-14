@@ -18,10 +18,12 @@ PYTHON = Path.home()/'work/rnx-bench/.venv/bin/python'
 JAVA = Path.home()/'.cache/coursier/arc/https/github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%252B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz/jdk-25.0.5.1+2/bin/java'
 JVM = ['-Xms3g','-Xmx4g','-Djava.util.concurrent.ForkJoinPool.common.parallelism=15']
 GROUPS = {'first':['axpy','scalar','sum'], 'second':['fused','pair','dot']}
+GROUPS['counts'] = ['scalar','pair']
 RED = ('sum','dot')
 WRITE = ('axpy','fused')
 COUNT = ('scalar','pair')
 LANES = ['rnx','one','numpy','pyarrow','polars','omp','simd']
+SCAN_LANES = ['entry','cpu4',*LANES]
 MASK = list(range(16))
 ROUNDS = 7
 SEED = 445
@@ -38,6 +40,8 @@ def save(path, row):
 		json.dump(row, f, indent=1)
 
 def cells(group):
+	if group=='counts':
+		return [(lane,op,n) for op in COUNT for n in old.SIZES for lane in SCAN_LANES]
 	return [(lane,op,n) for op in GROUPS[group] for n in old.SIZES
 		for lane in LANES + (['java'] if op in RED else [])]
 
@@ -88,6 +92,14 @@ def build():
 	save('versions.json',v)
 
 def command(lane,op,n,p,pat,full,observer):
+	if lane in ('entry','cpu4'):
+		path = Path(f'src/entry-{op}-{n}-{p}-{pat}.rn')
+		text = source(op,n,p,pat,full).replace('pass += 1;', 'pass += j % n;\n\t\tpass += 1;')
+		require(text.count('pass += j % n;')==1,op)
+		if not path.exists():
+			path.write_text(text)
+		require(path.read_text()==text,path)
+		return ['./witness' if observer else './rnx','--color=never','run','--native=on','--budget',str(2**40-1),str(path)]
 	if lane in ('one','rnx'):
 		src = Path(f'src/{op}-{n}-{p}-{pat}-{full}.rn')
 		s = source(op,n,p,pat,full)
@@ -106,6 +118,19 @@ def command(lane,op,n,p,pat,full,observer):
 
 def participation(stderr,lane,op,n,p):
 	lines = stderr.splitlines()
+	if lane in ('entry','cpu4'):
+		if lane=='cpu4':
+			require(lines==[f'SERIAL {n} 1']*p,lines[:4])
+			return [1]*p
+		require(len(lines)==2*p and lines[::2]==['PASSES 1']*p,lines[:4])
+		active = []
+		for line in lines[1::2]:
+			require(line.startswith(f'WORK {n} '),line)
+			jobs = json.loads(line.split(' ',4)[4])
+			a = sum(v>0 for v in jobs)
+			require(sum(jobs)==math.ceil(n/32768) and jobs[0]>0 and 2<=a<=8,line)
+			active.append(a)
+		return active
 	one = lane=='one'
 	if op in COUNT:
 		if one:
@@ -133,7 +158,7 @@ def participation(stderr,lane,op,n,p):
 def run(log,cell,p,rnd,pat=None,full=False,observer=False):
 	lane,op,n = cell
 	pat = pat or pattern(n)
-	cpu = [4] if lane in ('one','simd') else MASK
+	cpu = [4] if lane in ('one','simd','cpu4') else MASK
 	cmd = command(lane,op,n,p,pat,full,observer)
 	env = old.env(Path.cwd()/'cache')
 	for key in ('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','OMP_PROC_BIND','OMP_PLACES','GOMP_CPU_AFFINITY'):
@@ -156,7 +181,7 @@ def run(log,cell,p,rnd,pat=None,full=False,observer=False):
 
 def controls():
 	for op in RED+WRITE+COUNT:
-		for lane in LANES+['scalar']+(['java'] if op in RED else []):
+		for lane in (SCAN_LANES if op in COUNT else LANES)+['scalar']+(['java'] if op in RED else []):
 			for pat in (['mix','zero','all'] if op in COUNT else ['all']):
 				run('controls.jsonl',(lane,op,67),5,0,pat,op in WRITE)
 			if op in WRITE:
@@ -189,8 +214,8 @@ def size(group):
 		lane,op,n = cell
 		# Choose a pilot from the previous reduction run and the 0445/0446 fixtures.
 		ns = {'sum':0.12,'dot':0.24,'scalar':0.16,'pair':0.18,'axpy':0.5,'fused':0.6}[op]
-		if lane not in ('rnx','omp'):
-			ns = 1.3 if lane=='one' else (3 if op in WRITE else 0.8)
+		if lane not in ('rnx','omp','entry'):
+			ns = 1.3 if lane in ('one','cpu4') else (3 if op in WRITE else 0.8)
 		k = max(1,round(0.8e9/(3*n*ns)))
 		for attempt in range(4):
 			a,b = [run(folder/'size.jsonl',cell,q,0) for q in (k,4*k)]
@@ -219,7 +244,7 @@ def load(group):
 def observe(group):
 	folder,d = load(group)
 	for c in cells(group):
-		if c[0] in ('rnx','one'):
+		if c[0] in ('rnx','one','entry','cpu4'):
 			for m in (1,4):
 				run(folder/'observe.jsonl',c,d['counts'][key(c)]*m,-1,observer=True)
 	save(folder/'witness.json',dict(observer=sha(folder/'observe.jsonl'),freeze=sha(folder/'freeze.json')))
