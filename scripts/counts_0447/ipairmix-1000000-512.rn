@@ -1,0 +1,24 @@
+pub fn main(args) {
+	let n = 1000000;
+	let x = std::num::Array::filled(n, 1);
+	let y = std::num::Array::filled(n, 32);
+	let i = 0;
+	while i < n {
+		x[i] = i * 37 % 64;
+		i += 1;
+	}
+	let total = 0;
+	let pass = 0;
+	while pass < 512 {
+		let j = 0;
+		while j < n {
+			if x[j] < y[j] {
+				total += 1;
+			}
+			j += 1;
+		}
+		pass += j % n;
+		pass += 1;
+	}
+	println!("{}", total);
+}
