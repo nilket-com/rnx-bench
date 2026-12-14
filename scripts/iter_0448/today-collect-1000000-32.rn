@@ -1,0 +1,18 @@
+pub fn main(args) {
+	let n = 1000000;
+	let x = std::num::Array::filled(n, 2.0);
+	let y = std::num::Array::filled(n, 3.0);
+	let total = 0.0;
+	let pass = 0;
+	while pass < 32 {
+		let z = std::num::Array::filled(n, 0.0);
+		let j = 0;
+		while j < n {
+			z[j] = x[j] * y[j] + x[j];
+			j += 1;
+		}
+		total += z[pass % n];
+		pass += 1;
+	}
+	println!("{}", total);
+}

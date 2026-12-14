@@ -1,0 +1,11 @@
+pub fn main(args) {
+	let n = 1000000;
+	let x = std::num::Array::filled(n, 2.0);
+	let total = 0.0;
+	let pass = 0;
+	while pass < 1 {
+		total += x.sum();
+		pass += 1;
+	}
+	println!("{}", total);
+}
