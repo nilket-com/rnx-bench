@@ -69,7 +69,7 @@ def replay(group):
 	require(set(d['counts'])==set(map(s.key,cells)),group)
 	pilots(f,d)
 	active = {}
-	obs = [(c,m*d['counts'][s.key(c)]) for c in cells if c[0] in ('rnx','one') for m in (1,4)]
+	obs = [(c,m*d['counts'][s.key(c)]) for c in cells if c[0] in ('rnx','one','entry','cpu4') for m in (1,4)]
 	for r,(cell,p) in zip(rows(f/'observe.jsonl'),obs,strict=True):
 		active.setdefault(cell,[]).extend(check(r,cell,p,-1,True))
 	values = {}

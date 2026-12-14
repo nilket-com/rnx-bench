@@ -141,7 +141,7 @@ Every lane in the main tables is pinned to CPU 4 (including Scala CLI's backgrou
 
 ## Java parallel streams on Optiplex in December 2026
 
-This December 14 Optiplex comparison uses native rnx `aac5501e` and Java parallel streams on Temurin 25.0.5.1+2. Both have CPUs 0–15 available. Native rnx uses up to eight participants. Values are median nanoseconds per element over seven rounds. Spread is max/min minus one. See the [multi-core report](optiplex-multicore-2026-12-14-aac5501e.md) for the pass counts, raw sample hashes and method. Java uses a parallel double stream for sum and a parallel index stream for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
+This December 14 Optiplex comparison uses native rnx `aac5501e` and Java parallel streams on Temurin 25.0.5.1+2. Both have CPUs 0–15 available. Native rnx uses up to eight participants. Values are median nanoseconds per element over seven rounds. Spread is max/min minus one. See the [multi-core report](optiplex-multicore-2026-12-14-aac5501e.md) for the pass counts, raw sample hashes and method. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
 
 ### 10,000,000 elements
 

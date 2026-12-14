@@ -6,7 +6,7 @@ The i7-12700K had eight performance cores online with two logical CPUs each. Sin
 
 ## Reductions
 
-The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. The Java rows appear separately below.
+The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. C SIMD and OpenMP may reassociate additions under `-ffast-math`. Native rnx follows the fixed reduction order of ADR 0444 across core counts. The inputs give exact totals in every order. The Java rows appear separately below.
 
 ### 10,000,000 elements
 
@@ -38,7 +38,7 @@ rnx speedup over CPU 4 is 2.82× for `x.sum()` and 2.20× for `x.dot(y)`.
 
 ## Writers
 
-AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n. Library expressions can allocate intermediate arrays.
+AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n. NumPy, PyArrow and Polars allocate a temporary or a new array on each pass.
 
 ### 10,000,000 elements
 
@@ -70,39 +70,43 @@ rnx speedup over CPU 4 is 2.01× for `AXPY` and 2.37× for `Fused`.
 
 ## Comparison counts
 
-Each pass compares packed i64 values with 32 or a second array filled with 32. At 10M, (37j mod 64) gives half hits. At 100M every x value is 1 and every row matches. Native rnx can run all passes on each 32,768-row job before moving on. This permits cache reuse and spreads one thread launch over the nest. These repeated scans do not measure single-pass memory bandwidth.
+Each pass compares packed i64 values with 32 or a second array filled with 32. At 10M, (37j mod 64) gives half hits. At 100M every x value is 1 and every row matches. The first two rnx rows enter once per full scan. Each parallel scan creates and joins its own helpers. The outer loop adds `j % n` (zero at exit) to prevent combining passes. Both nested rows are context only. The parallel nest runs all passes per 32,768-row slice, reusing cache and amortizing thread setup. The nested CPU 4 run stays sequential.
 
 ### 10,000,000 elements
 
 | Contender | x[j] < t | x[j] < y[j] | x[j] < t spread | x[j] < y[j] spread | k (1 / 2) |
 |---|---:|---:|---:|---:|---:|
-| rnx | 0.167 | 0.193 | 6.2% | 8.8% | 334 / 296 |
-| rnx, one CPU | 1.191 | 1.409 | 7.4% | 6.0% | 42 / 42 |
-| NumPy | 0.392 | 0.579 | 4.4% | 3.3% | 132 / 99 |
-| PyArrow | 0.445 | 0.611 | 6.3% | 6.2% | 132 / 99 |
-| Polars | 0.254 | 0.476 | 9.7% | 3.5% | 198 / 99 |
-| C OpenMP | 0.089 | 0.211 | 4.9% | 2.9% | 668 / 296 |
-| C SIMD, one CPU | 0.334 | 0.497 | 7.0% | 5.4% | 165 / 99 |
+| rnx, once per scan | 0.155 | 0.233 | 6.8% | 1.9% | 501 / 296 |
+| rnx, once per scan on CPU 4 | 0.991 | 1.314 | 6.7% | 5.4% | 63 / 42 |
+| NumPy | 0.394 | 0.574 | 4.0% | 2.9% | 132 / 99 |
+| PyArrow | 0.444 | 0.605 | 6.4% | 3.8% | 132 / 99 |
+| Polars | 0.263 | 0.474 | 5.6% | 3.9% | 198 / 99 |
+| C OpenMP | 0.088 | 0.210 | 2.8% | 3.7% | 668 / 296 |
+| C SIMD, one CPU | 0.332 | 0.515 | 7.3% | 5.9% | 165 / 99 |
+| rnx, repeated scans, cache reuse | 0.164 | 0.192 | 10.0% | 6.2% | 334 / 296 |
+| rnx, nested on CPU 4 | 1.185 | 1.380 | 2.0% | 8.0% | 42 / 42 |
 
-rnx speedup over CPU 4 is 7.12× for `x[j] < t` and 7.30× for `x[j] < y[j]`.
+rnx speedup over CPU 4 is 6.39× for `x[j] < t` and 5.65× for `x[j] < y[j]`.
 
 ### 100,000,000 elements
 
 | Contender | x[j] < t | x[j] < y[j] | x[j] < t spread | x[j] < y[j] spread | k (1 / 2) |
 |---|---:|---:|---:|---:|---:|
-| rnx | 0.165 | 0.193 | 3.1% | 1.6% | 34 / 30 |
-| rnx, one CPU | 1.231 | 1.444 | 1.2% | 0.8% | 4 / 4 |
-| NumPy | 0.486 | 0.669 | 1.6% | 4.3% | 12 / 9 |
-| PyArrow | 0.460 | 0.620 | 5.9% | 3.2% | 12 / 9 |
-| Polars | 0.294 | 0.494 | 5.7% | 2.1% | 18 / 12 |
-| C OpenMP | 0.117 | 0.237 | 1.6% | 0.9% | 51 / 30 |
-| C SIMD, one CPU | 0.350 | 0.507 | 2.7% | 8.6% | 15 / 9 |
+| rnx, once per scan | 0.158 | 0.240 | 2.0% | 1.1% | 34 / 30 |
+| rnx, once per scan on CPU 4 | 1.096 | 1.410 | 1.5% | 1.5% | 6 / 4 |
+| NumPy | 0.488 | 0.664 | 2.7% | 2.4% | 12 / 9 |
+| PyArrow | 0.464 | 0.622 | 8.6% | 2.9% | 12 / 9 |
+| Polars | 0.288 | 0.495 | 6.9% | 1.7% | 21 / 12 |
+| C OpenMP | 0.117 | 0.237 | 1.7% | 1.2% | 51 / 30 |
+| C SIMD, one CPU | 0.348 | 0.504 | 1.0% | 7.8% | 15 / 12 |
+| rnx, repeated scans, cache reuse | 0.165 | 0.192 | 5.9% | 2.9% | 34 / 30 |
+| rnx, nested on CPU 4 | 1.231 | 1.444 | 0.4% | 0.7% | 4 / 4 |
 
-rnx speedup over CPU 4 is 7.44× for `x[j] < t` and 7.47× for `x[j] < y[j]`.
+rnx speedup over CPU 4 is 6.95× for `x[j] < t` and 5.88× for `x[j] < y[j]`.
 
 ## Java parallel streams
 
-This block uses the rnx samples from the reductions panel. Java uses a parallel double stream for sum and a parallel index stream for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
+This block uses the rnx samples from the reductions panel. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
 
 ### 10,000,000 elements
 
@@ -132,5 +136,8 @@ Python 3.12.13, NumPy 2.5.5, PyArrow 26.0.1, Polars 2.2.0, gcc (Ubuntu 15.2.0-16
 
 Runner SHA-256 `8879f19b53f4ee4b00ecabbbf3d476042bd1940090f4f00a099528409e93da13`.
 
+The first two sessions supply the writer and reduction panels. The third replaces every count measurement from those sessions, interleaving the new once-per-scan rows with the nested and library rows. The separate witness checked P = 1 on every entry in the new rows.
+
 - First session (axpy, scalar, sum), 1056.4 seconds, samples SHA-256 `6d23f326bc0863cd9488265571a8a86b78318cf349e8511648bf27dc08fea0a3`.
 - Second session (fused, pair, dot), 1103.2 seconds, samples SHA-256 `cc99092cd435eac7d767b5c49dc3130d2445eadacac75ce8e965d6d0c39189ad`.
+- Counts session (scalar, pair), 846.1 seconds, samples SHA-256 `f7ce74d9021a0507aebea95021b6fd6aad17592b1c1d348a7cb7899733ff04e2`.

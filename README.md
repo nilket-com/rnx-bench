@@ -9,7 +9,7 @@ rerunnable harnesses, output checks and retained results.
 
 ![Optiplex native rnx, Python libraries, C and Java parallel streams at 10M and 100M rows](results/optiplex-multicore-2026-12-14-aac5501e.png)
 
-On Optiplex at `aac5501e`, native rnx used up to eight threads. At 100M rows, the speedup over rnx pinned to CPU 4 was 2.82× for `x.sum()` and 2.20× for `x.dot(y)`. For writes it was 2.01× for `AXPY` and 2.37× for `Fused`. At 100M, counting matches was 7.44× faster against a scalar and 7.47× faster against a second array. The comparison counts reuse 32,768-row slices across passes. Every row matches at 100M and half match at 10M.
+On Optiplex at `aac5501e`, native rnx used up to eight threads. At 100M rows, the speedup over rnx pinned to CPU 4 was 2.82× for `x.sum()` and 2.20× for `x.dot(y)`. For writes it was 2.01× for `AXPY` and 2.37× for `Fused`. With one full scan per entry, the count speedup was 6.95× for `x[j] < t` and 5.88× for `x[j] < y[j]`. The last two rows show nested scans separately because the parallel nest can reuse cached slices. Every row matches at 100M and half match at 10M.
 
 [Full tables and method](results/optiplex-multicore-2026-12-14-aac5501e.md) · [Reproduce](scripts/simd_crumble/many/README.md) · Earlier sum and dot at `d7442315` on [Strix](results/multicore-2026-12-13-d7442315.md) and [Optiplex](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
 
