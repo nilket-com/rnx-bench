@@ -97,7 +97,7 @@ def draw(path,out):
 				label(x+190,yy,f'{v:.3f}',11.5,BEST if winner else INK,winner or primary,True,'right')
 		y += 114+len(lanes)*32
 	label(38,y+8,'Seven rounds per cell. Each column has its own scale. One-CPU rows use CPU 4. Native rnx uses up to eight threads.',11,MUTED)
-	label(38,y+34,'The last two rows show repeated scans. Only the parallel nest reuses 32,768-row slices. Java uses parallel streams.',11,MUTED)
+	label(38,y+34,'Both nested counts repeat scans within 32,768-row slices, allowing cache reuse. Java uses parallel streams.',11,MUTED)
 	fig.savefig(out,facecolor=SURFACE)
 
 if __name__=='__main__':

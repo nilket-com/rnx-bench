@@ -1,5 +1,5 @@
 #!/bin/bash
-# Execute on strix with a clean checkout, a full commit and a new destination.
+# Execute on nano with a clean checkout, a full commit and a new destination.
 set -euo pipefail
 src=$(realpath "$1")
 rev=$2

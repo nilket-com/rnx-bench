@@ -13,11 +13,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import multicore as old
 
-REV = 'aac5501e191735f561162fc46036ee073ae4170b'
+REV = '41245327a25f7d91455299b529f2aa221b45ddbd'
 PYTHON = Path.home()/'work/rnx-bench/.venv/bin/python'
 JAVA = Path.home()/'.cache/coursier/arc/https/github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%252B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz/jdk-25.0.5.1+2/bin/java'
 JVM = ['-Xms3g','-Xmx4g','-Djava.util.concurrent.ForkJoinPool.common.parallelism=15']
-GROUPS = {'first':['axpy','scalar','sum'], 'second':['fused','pair','dot']}
+GROUPS = {'first':['axpy','sum'], 'second':['fused','dot']}
 GROUPS['counts'] = ['scalar','pair']
 RED = ('sum','dot')
 WRITE = ('axpy','fused')
@@ -118,26 +118,21 @@ def command(lane,op,n,p,pat,full,observer):
 
 def participation(stderr,lane,op,n,p):
 	lines = stderr.splitlines()
-	if lane in ('entry','cpu4'):
-		if lane=='cpu4':
-			require(lines==[f'SERIAL {n} 1']*p,lines[:4])
-			return [1]*p
-		require(len(lines)==2*p and lines[::2]==['PASSES 1']*p,lines[:4])
-		active = []
-		for line in lines[1::2]:
-			require(line.startswith(f'WORK {n} '),line)
-			jobs = json.loads(line.split(' ',4)[4])
-			a = sum(v>0 for v in jobs)
-			require(sum(jobs)==math.ceil(n/32768) and jobs[0]>0 and 2<=a<=8,line)
-			active.append(a)
-		return active
-	one = lane=='one'
+	one = lane in ('one','cpu4')
 	if op in COUNT:
-		if one:
-			require(lines==[f'SERIAL {n} {p}'],lines)
-			return [1]*p
-		require(len(lines)==2 and lines[0]==f'PASSES {p}' and lines[1].startswith(f'WORK {n} '),lines)
-		lines = [lines[1]]*p
+		passes = 1 if lane in ('entry','cpu4') else p
+		units = math.ceil(n/32768)
+		require(len(lines)==2*(p//passes),lines[:4])
+		active = []
+		for work,scan in zip(lines[::2],lines[1::2],strict=True):
+			require(work.startswith(f'WORK {n} '),work)
+			jobs = json.loads(work.split(' ',2)[2])
+			require(len(jobs)==8 and all(type(v)==int and v>=0 for v in jobs),work)
+			a = sum(v>0 for v in jobs)
+			require(sum(jobs)==units and jobs[0]>0 and (a==1 if one else 2<=a<=8),work)
+			require(scan==f'AVX2 {passes} {n*passes} {units}',scan)
+			active.extend([a]*passes)
+		return active
 	require(len(lines)==p,(op,len(lines),p,lines[:2]))
 	active = []
 	for line in lines:
@@ -191,6 +186,10 @@ def controls():
 def fingerprints():
 	files = [Path(p) for p in ('rnx','witness','witness.patch','versions.json','Parallel.class')]
 	files += [Path(prefix+kind) for prefix in ('c-','new-') for kind in ('scalar','simd','omp')]
+	files += [HERE.parents[1]/f'writers_0445/{op}-10000000-16.rn' for op in WRITE]
+	files += [HERE.parents[1]/f'counts_0446/{op}-{n}-{k}.rn' for op in COUNT
+		for n,k in [(10000000,24),(100000000,1)]]
+	files += [HERE.parent/'multicore.c',HERE.parent/'vector.c']
 	files += [JAVA,PYTHON, HERE.parent/'multicore.py', HERE.parent/'contender.py']
 	files += [HERE/name for name in ('suite.py','kernels.c','libraries.py','Parallel.java','instrument.py')]
 	return {str(path):sha(path) for path in files}

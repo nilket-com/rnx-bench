@@ -30,17 +30,20 @@ def insert(file,anchor,replacement):
  s=p.read_text()
  assert s.count(anchor)==1,anchor
  p.write_text(s.replace(anchor,replacement))
-a="self.native.call_pair(buf, record, inputs).unwrap_or(0)"
-insert('cache.rs',a,'''let proof=self.native.count_code(buf.len()).and_then(|(p,_)| {
-use crate::experimental_native::lower::counts::Bound;
-let Some((i,b))=p.outer else {return Some((buf[p.limit],1))};
-Some((buf[p.limit],match b{Bound::Literal(v)=>v,Bound::Slot(j)=>buf[j]}-buf[i]))
-});
-let v='''+a+''';
-if v==1 && record.status==1 {if let Some((n,p))=proof{std::eprintln!("SERIAL {n} {p}");}}
-v''')
-a='let mut lease = parallel::acquire(n.div_ceil(width))?;'
-insert('commit/counts.rs',a,a+'\nstd::eprintln!("PASSES {}",scan.passes);')
-f='commit/counts/schedule.rs'
-for a,b in [('jobs: usize,','jobs: usize, claim:u128,elapsed:u128,'),('execute(s, i);','let start=std::time::Instant::now(); execute(s,i);'),('let next = queue.lock().unwrap().next();','let t=std::time::Instant::now();let next=queue.lock().unwrap().next();s.claim+=t.elapsed().as_nanos();'),('let Some(k) = next else { break };','let Some(k)=next else {s.elapsed=start.elapsed().as_nanos();break};'),('let total = states','std::eprintln!("WORK {n} {} {} {:?}",states.iter().map(|s|s.claim).sum::<u128>(),states.iter().map(|s|s.elapsed).sum::<u128>(),states.each_ref().map(|s|s.jobs));let total = states')]:
- insert(f,a,b)
+f='commit/counts.rs'
+a='let outcome = schedule::run'
+insert(f,a,'''use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+let rows = AtomicUsize::new(0);
+let probes = AtomicUsize::new(0);
+'''+a)
+a='let hits = k.count(core::hint::black_box([x, y]))?;'
+insert(f,a,a+' rows.fetch_add(len,Relaxed);')
+a='let valid = |local:'
+insert(f,a,'''if kernel.is_some() {probes.fetch_add(hi-from,Relaxed);}
+'''+a)
+a='drop(lease);'
+insert(f,a,a+'''
+std::eprintln!("AVX2 {} {} {}",scan.passes,rows.load(Relaxed),probes.load(Relaxed));''')
+a='let total = states'
+insert('commit/counts/schedule.rs',a,'''std::eprintln!("WORK {n} {:?}",states.each_ref().map(|s|s.jobs));
+'''+a)

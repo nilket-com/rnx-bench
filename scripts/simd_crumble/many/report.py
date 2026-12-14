@@ -43,21 +43,21 @@ def pilots(folder, d):
 		require(b-a>=0.65 and d['seconds'][s.key(c)]==a+b,c)
 	require(d['estimate']==math.ceil(sum(d['seconds'].values())*s.ROUNDS),'estimate')
 
-def correctness(scan=False):
+def correctness():
 	want = []
 	for op in s.RED+s.WRITE+s.COUNT:
-		for lane in (s.SCAN_LANES if scan and op in s.COUNT else s.LANES)+['scalar']+(['java'] if op in s.RED else []):
+		for lane in (s.SCAN_LANES if op in s.COUNT else s.LANES)+['scalar']+(['java'] if op in s.RED else []):
 			for pat in (['mix','zero','all'] if op in s.COUNT else ['all']):
 				want.append(([lane,op,67],5,pat,op in s.WRITE))
 			if op in s.WRITE:
 				want.append(([lane,op,67],71,'all',False))
-	for row,(cell,p,pat,full) in zip(rows(Path('scan/controls.jsonl' if scan else 'controls.jsonl')),want,strict=True):
+	for row,(cell,p,pat,full) in zip(rows(Path('controls.jsonl')),want,strict=True):
 		require((row['cell'],row['p'],row['pattern'],row['full'])==(cell,p,pat,full),row)
 		require(row['exit']==0 and list(map(float,row['stdout'].split()))==
 			s.expected(cell[1],67,p,pat,full),row)
 
 def replay(group):
-	f = Path('scan/counts' if group=='counts' else group)
+	f = Path(group)
 	d = json.loads((f/'freeze.json').read_text())
 	w = json.loads((f/'witness.json').read_text())
 	t = json.loads((f/'RUN.json').read_text())
@@ -100,32 +100,17 @@ def report():
 	a,wa,ha,ta = replay('first')
 	b,wb,hb,tb = replay('second')
 	require(ha==hb and ta['finish']<tb['start'],'sessions')
-	correctness(True)
 	c,wc,hc,tc = replay('counts')
-	require(tb['finish']<tc['start'],'count session')
+	require(hc==ha and tc['finish']<ta['start'],'count session')
 	for name,digest in ha.items():
-		if name.endswith('/suite.py'):
-			require(digest=='b234c1f6de16860882d6336cb32e008831a14a1e0f9ddf7ab5330512769080a3',name)
-			continue
-		if name.endswith('/instrument.py'):
-			require(digest=='c317d297a0b903dc2a4a05ac3525756b091d9fc946040d681e8ed76467bb57ea',name)
-			continue
 		if '/scripts/' in name:
 			local = s.HERE.parents[1]/name.split('/scripts/')[1]
 			require(sha(local)==digest,name)
 		elif name in ('versions.json','rnx','witness','witness.patch'):
 			require(sha(name)==digest,name)
-	for name,digest in hc.items():
-		if '/scripts/' in name:
-			local = s.HERE.parents[1]/name.split('/scripts/')[1]
-			require(sha(local)==digest,name)
-		elif name in ('witness','witness.patch'):
-			require(sha('scan/'+name)==digest,name)
-		else:
-			require(ha[name]==digest,name)
-	data = {cell:v for cell,v in (a|b).items() if cell[1] not in s.COUNT}|c
-	active = {cell:v for cell,v in (wa|wb).items() if cell[1] not in s.COUNT}|wc
-	print('# Multi-core array operations on Optiplex · rnx `aac5501e`\n')
+	data = a|b|c
+	active = wa|wb|wc
+	print('# Multi-core array operations on Optiplex · rnx `41245327`\n')
 	print('Median nanoseconds per element over seven rounds. Lower is faster. Spread is the largest round slope divided by the smallest, minus one. The two k values give the short pass counts in column order.\n')
 	print('The i7-12700K had eight performance cores online with two logical CPUs each. Single-CPU rows use CPU 4. All others share CPUs 0–15. Native rnx uses at most eight participants including the caller. Python libraries and OpenMP use their default thread counts, which can be below 16.\n')
 	for heading,ops in PANELS:
@@ -135,7 +120,7 @@ def report():
 		if ops==s.WRITE:
 			print('AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n.\n')
 		if ops==s.COUNT:
-			print('Each pass compares packed i64 values with 32 or a second array filled with 32. At 10M, (37j mod 64) gives half hits. At 100M every x value is 1 and every row matches. The first two rnx rows enter once per full scan. Each parallel scan creates and joins its own helpers. The outer loop adds `j % n` (zero at exit) to prevent combining passes. Both nested rows are context only. The parallel nest runs all passes per 32,768-row slice, reusing cache and amortizing thread setup. The nested CPU 4 run stays sequential.\n')
+			print('Each pass compares packed i64 values with 32 or a second array filled with 32. At 10M, (37j mod 64) gives half hits. At 100M every x value is 1 and every row matches. The first two rnx rows enter once per full scan. Each parallel scan creates and joins its own helpers. The outer loop adds `j % n` (zero at exit) to prevent combining passes. Both nested rows are context only. Both nests run all passes per 32,768-row slice, allowing cache reuse. The parallel nest also amortizes thread setup. CPU 4 runs the same AVX2 kernel on the caller alone.\n')
 		for n in s.old.SIZES:
 			print(f'### {n:,} elements\n')
 			single,many = ('cpu4','entry') if ops==s.COUNT else ('one','rnx')
@@ -156,10 +141,11 @@ def report():
 	print('C SIMD and OpenMP use `-ffast-math`, which permits reassociation in sum and dot. Native rnx `x.sum()` and `x.dot(y)` use the fixed order of ADR 0444, giving bit-for-bit identical results across core counts for these inputs. NumPy, PyArrow and Polars writers allocate a temporary or a new array on each pass. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot.\n')
 	print('Harness [instructions](../scripts/simd_crumble/many/README.md). C SIMD uses GCC with `-O3 -march=native -ffast-math`. OpenMP adds `-fopenmp`.\n')
 	v = json.loads(Path('versions.json').read_text())
+	require(s.REV in v['rnx'] and 'dirty=false' in v['rnx'] and v['host']=='optiplex',v)
 	print(f"Python {v['python']}, NumPy {v['numpy']}, PyArrow {v['pyarrow']}, Polars {v['polars']}, {v['gcc']}, Temurin 25.0.5.1+2.\n")
 	print(f"Runner SHA-256 `{ha['rnx']}`.\n")
-	print('The first two sessions supply the writer and reduction panels. The third replaces every count measurement from those sessions, interleaving the new once-per-scan rows with the nested and library rows. The separate witness checked P = 1 on every entry in the new rows.\n')
-	for group,t in [('first',ta),('second',tb),('counts',tc)]:
+	print('The counts session interleaved all nine contenders. Separate observations verified one full scan per entry for the headline rows, all passes per entry for the nested rows, AVX2 coverage of every count row and one generated state probe per job. The next two sessions paired a writer with a reduction each. Nano built the clean timed runner with Rust 1.100.1. Optiplex ran all three sessions.\n')
+	for group,t in [('counts',tc),('first',ta),('second',tb)]:
 		print(f"- {group.capitalize()} session ({', '.join(s.GROUPS[group])}), {t['finish']-t['start']:.1f} seconds, samples SHA-256 `{t['samples']}`.")
 
 if __name__=='__main__':

@@ -4,9 +4,9 @@ import suite as s
 class TableTests(unittest.TestCase):
 	def test_schedule(self):
 		all_cells = set()
-		for group in ("first","second"):
+		for group in ("counts","first","second"):
 			cells = s.cells(group)
-			self.assertEqual(len(cells),44)
+			self.assertEqual(len(cells),36 if group=="counts" else 30)
 			self.assertFalse(all_cells.intersection(cells))
 			all_cells.update(cells)
 			order = list(s.schedule(group))
@@ -42,11 +42,17 @@ class TableTests(unittest.TestCase):
 
 	def test_observer(self):
 		self.assertEqual(len(s.cells("counts")),36)
-		self.assertEqual(s.participation("PASSES 1\nWORK 65536 0 1 [1,1]\n"*3,"entry","pair",65536,3),[2]*3)
-		with self.assertRaises(ValueError):
-			s.participation("PASSES 3\nWORK 65536 0 1 [1,1]","entry","pair",65536,3)
-		self.assertEqual(s.participation('SERIAL 65536 5','one','pair',65536,5),[1]*5)
-		self.assertEqual(s.participation('PASSES 3\nWORK 65536 3 6 [1, 1]','rnx','scalar',65536,3),[2]*3)
+		work = 'WORK 65536 [1,1,0,0,0,0,0,0]\n'
+		serial = 'WORK 65536 [2,0,0,0,0,0,0,0]\n'
+		entry = work+'AVX2 1 65536 2\n'
+		nest = serial+'AVX2 3 196608 2\n'
+		self.assertEqual(s.participation(entry*3,'entry','pair',65536,3),[2]*3)
+		self.assertEqual(s.participation(nest,'one','pair',65536,3),[1]*3)
+		for bad in (entry, nest, entry.replace('AVX2 1','AVX2 2')*3,
+			entry.replace('65536 2','0 2')*3, entry.replace(' 2\n',' 1\n')*3,
+			entry.replace(work,serial)*3):
+			with self.assertRaises(ValueError):
+				s.participation(bad,'entry','pair',65536,3)
 		for bad in ('WRITE 65536 [1,2]','WRITE 65536 [4]','WRITE 65536 [2,2]\nWRITE 65536 [2,2]'):
 			with self.assertRaises(ValueError):
 				s.participation(bad,'rnx','axpy',65536,1)
