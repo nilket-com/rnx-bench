@@ -114,6 +114,15 @@
       },
       "max_bytes": 20483,
       "reason": "ADR 0411 frozen paired-round schedule; paired.py replays it in literal order, and the scored timing binds its hash through freeze/SHA256SUMS."
+    },
+    "scripts/writers_0445/orders.json": {
+      "class": "live-fixture",
+      "consumer": {
+        "expression": "(HERE/'orders.json').read_text()",
+        "path": "scripts/writers_0445/controls.py"
+      },
+      "max_bytes": 24132,
+      "reason": "ADR 0445 frozen seeded pair and interleaved cell orders; controls.py checks them against the seed, and the scored timing binds their hash through SHA256SUMS."
     }
   },
   "schema": 1

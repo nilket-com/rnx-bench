@@ -1,0 +1,20 @@
+import os, signal, subprocess
+UNSET=['env','-u','PERF_BUILDID_DIR']
+TIMEOUT=30
+def check(events,n,passes):
+	count=sum(events[f'cpu_{kind}/instructions/u'] for kind in ('core','atom'))
+	ceiling=300_000_000+n*(200+100*passes)
+	if not 0<count<=ceiling:raise ValueError(('instruction ceiling',count,ceiling))
+	return ceiling
+
+def run(cmd,stat,group,env,cwd):
+	args=[*UNSET,'perf','stat','--no-scale','--no-big-num','-x','|','-e',group,'-o',str(stat),'--',*UNSET,*cmd]
+	with subprocess.Popen(args,env=env,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+			text=True,stdin=subprocess.DEVNULL,start_new_session=True) as child:
+		try:out,err=child.communicate(timeout=TIMEOUT)
+		except subprocess.TimeoutExpired:
+			try:os.killpg(child.pid,signal.SIGKILL)
+			except ProcessLookupError:pass
+			child.communicate()
+			raise
+		return subprocess.CompletedProcess(args,child.returncode,out,err)
