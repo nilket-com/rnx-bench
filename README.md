@@ -11,6 +11,10 @@ rerunnable harnesses, output checks and retained results.
 
 On strix at `d7442315`, with 14 logical CPUs shared by every multi-core contender, rnx `x.sum()` took 0.134 ns per element at 100M and `x.dot(y)` 0.269, against 0.132 and 0.270 for an OpenMP C reduction, about 60 GB/s. On one CPU, rnx took 0.295 and 0.482. [Full report](results/multicore-2026-12-13-d7442315.md) · [Harness](scripts/simd_crumble/multicore.py)
 
+![Multi-core x.sum() and x.dot(y) on optiplex at d7442315: rnx led 100M sum at 0.117 ns and tied C OpenMP on dot at 0.236 ns (68 GB/s).](results/optiplex-multicore-2026-12-13-d7442315.png)
+
+On optiplex (i7-12700K, 8 homogeneous P-cores / 16 logical CPUs, no E-cores online) at `d7442315`, rnx `x.sum()` led 100M at 0.117 ns per element and tied C OpenMP on `x.dot(y)` at 0.236 (68 GB/s; 2.81× and 2.20× over one CPU, 0.5–1.3% spread). [Optiplex report](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
+
 ## Current cross-runtime matrix
 
 ![Rnx and 11 other runtime configurations on strix. rnx beat Python on 10 of 11 workloads and led 1M Boolean append.](results/source-to-completion-2026-12-12.png)
@@ -53,7 +57,7 @@ Previous snapshots: [December 7](results/source-to-completion-2026-12-07.md), [N
 
 ## rnx and Scala 3
 
-On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction.
+On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
 
 ## SIMD crumble
 
