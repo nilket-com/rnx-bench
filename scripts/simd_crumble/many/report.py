@@ -131,9 +131,9 @@ def report():
 	for heading,ops in PANELS:
 		print('## '+heading+'\n')
 		if ops==s.RED:
-			print('The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. C SIMD and OpenMP may reassociate additions under `-ffast-math`. Native rnx follows the fixed reduction order of ADR 0444 across core counts. The inputs give exact totals in every order. The Java rows appear separately below.\n')
+			print('The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. The inputs give exact totals in every order. The Java rows appear separately below.\n')
 		if ops==s.WRITE:
-			print('AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n. NumPy, PyArrow and Polars allocate a temporary or a new array on each pass.\n')
+			print('AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n.\n')
 		if ops==s.COUNT:
 			print('Each pass compares packed i64 values with 32 or a second array filled with 32. At 10M, (37j mod 64) gives half hits. At 100M every x value is 1 and every row matches. The first two rnx rows enter once per full scan. Each parallel scan creates and joins its own helpers. The outer loop adds `j % n` (zero at exit) to prevent combining passes. Both nested rows are context only. The parallel nest runs all passes per 32,768-row slice, reusing cache and amortizing thread setup. The nested CPU 4 run stays sequential.\n')
 		for n in s.old.SIZES:
@@ -142,7 +142,7 @@ def report():
 			table(data,ops,n,['entry','cpu4',*s.LANES[2:],'rnx','one'] if ops==s.COUNT else s.LANES)
 			print('rnx speedup over CPU 4 is '+' and '.join(f"{data[single,op,n][0]/data[many,op,n][0]:.2f}× for `{TITLE[op]}`" for op in ops)+'.\n')
 	print('## Java parallel streams\n')
-	print('This block uses the rnx samples from the reductions panel. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.\n')
+	print('This block uses the rnx samples from the reductions panel. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.\n')
 	for n in s.old.SIZES:
 		print(f'### {n:,} elements\n')
 		table(data,s.RED,n,['rnx','java'])
@@ -153,6 +153,7 @@ def report():
 		span = str(min(values)) if min(values)==max(values) else f"{min(values)}–{max(values)}"
 		noun = "participant" if span=="1" else "participants"
 		print(f'The untimed witness on {"CPU 4" if lane=="one" else "CPUs 0–15"} recorded {span} active {noun} per scan across both pass counts.\n')
+	print('C SIMD and OpenMP use `-ffast-math`, which permits reassociation in sum and dot. Native rnx `x.sum()` and `x.dot(y)` use the fixed order of ADR 0444, giving bit-for-bit identical results across core counts for these inputs. NumPy, PyArrow and Polars writers allocate a temporary or a new array on each pass. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot.\n')
 	print('Harness [instructions](../scripts/simd_crumble/many/README.md). C SIMD uses GCC with `-O3 -march=native -ffast-math`. OpenMP adds `-fopenmp`.\n')
 	v = json.loads(Path('versions.json').read_text())
 	print(f"Python {v['python']}, NumPy {v['numpy']}, PyArrow {v['pyarrow']}, Polars {v['polars']}, {v['gcc']}, Temurin 25.0.5.1+2.\n")

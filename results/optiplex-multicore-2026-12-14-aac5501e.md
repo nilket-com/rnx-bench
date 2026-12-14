@@ -6,7 +6,7 @@ The i7-12700K had eight performance cores online with two logical CPUs each. Sin
 
 ## Reductions
 
-The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. C SIMD and OpenMP may reassociate additions under `-ffast-math`. Native rnx follows the fixed reduction order of ADR 0444 across core counts. The inputs give exact totals in every order. The Java rows appear separately below.
+The f64 arrays use exact inputs x[j] = (37j mod 64) / 4 − 8 and y[j] = (11j mod 32) / 2 − 8. NumPy uses sum and @, PyArrow uses sum and multiply followed by sum, and Polars uses Series.sum and Series.dot. The inputs give exact totals in every order. The Java rows appear separately below.
 
 ### 10,000,000 elements
 
@@ -38,7 +38,7 @@ rnx speedup over CPU 4 is 2.82× for `x.sum()` and 2.20× for `x.dot(y)`.
 
 ## Writers
 
-AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n. NumPy, PyArrow and Polars allocate a temporary or a new array on each pass.
+AXPY updates y in place in rnx with `y[j] = y[j] + 0.5 * x[j]`. Fused writes `z[j] = x[j] * y[j] + x[j]`. Each pass samples output row p modulo n.
 
 ### 10,000,000 elements
 
@@ -106,7 +106,7 @@ rnx speedup over CPU 4 is 6.95× for `x[j] < t` and 5.88× for `x[j] < y[j]`.
 
 ## Java parallel streams
 
-This block uses the rnx samples from the reductions panel. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
+This block uses the rnx samples from the reductions panel. Each fresh JVM runs eight warmup passes before the measured passes, with a 3–4 GiB heap and 15 common-pool workers plus the caller.
 
 ### 10,000,000 elements
 
@@ -129,6 +129,8 @@ Each round shuffles fresh k and 4k processes with a generator seeded at 445. The
 The untimed witness on CPUs 0–15 recorded 8 active participants per scan across both pass counts.
 
 The untimed witness on CPU 4 recorded 1 active participant per scan across both pass counts.
+
+C SIMD and OpenMP use `-ffast-math`, which permits reassociation in sum and dot. Native rnx `x.sum()` and `x.dot(y)` use the fixed order of ADR 0444, giving bit-for-bit identical results across core counts for these inputs. NumPy, PyArrow and Polars writers allocate a temporary or a new array on each pass. Java uses a parallel double stream for sum and a parallel index stream with `IntStream.mapToDouble` for dot.
 
 Harness [instructions](../scripts/simd_crumble/many/README.md). C SIMD uses GCC with `-O3 -march=native -ffast-math`. OpenMP adds `-fopenmp`.
 
