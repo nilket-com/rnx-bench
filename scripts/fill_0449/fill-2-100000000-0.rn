@@ -1,0 +1,7 @@
+pub fn main(args) {
+	let n = 100000000;
+	let x = std::num::Array::filled(n, 0.0);
+	let y = std::num::Array::filled(n, 0.0);
+	let total = x[n-1] + y[n-1];
+	println!("{}", total);
+}
