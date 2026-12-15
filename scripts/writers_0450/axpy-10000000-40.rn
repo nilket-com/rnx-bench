@@ -1,0 +1,24 @@
+pub fn main(args) {
+let n = 10000000;
+let x = std::num::Array::filled(n, 0.0);
+let y = std::num::Array::filled(n, 0.0);
+let i = 0;
+while i < n {
+x[i] = ((i * 37 % 64) as f64) * 0.25 - 8.0;
+y[i] = ((i * 11 % 32) as f64) * 0.5 - 8.0;
+i += 1;
+}
+let total = 0.0;
+let pass = 0;
+let z = std::num::Array::filled(n, 0.0);
+while pass < 40 {
+let idx = 0;
+while idx < n {
+z[idx] = y[idx]+0.5*x[idx];
+idx += 1;
+}
+total += z[pass % n];
+pass += 1;
+}
+println!("{}", total);
+}
