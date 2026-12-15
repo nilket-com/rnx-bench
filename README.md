@@ -5,6 +5,14 @@ rerunnable harnesses, output checks and retained results.
 
 ![SIMD crumble on strix. December 12 pipeline at 7bb75d49 and unchanged kernels at ae5e5175.](results/simd-crumble-2026-12-12-7bb75d49.png)
 
+## Fused arrays and DuckDB
+
+![Optiplex fusion ladder with CPUs 0–15 available, 10M and 100M rows](results/optiplex-fusion-16-2026-12-15-972ed017.png)
+
+At 100M rows with CPUs 0–15 available, rnx `972ed017` computed and summed `a×b + 0.5×a − b` in **0.233 ns per row** using a fused iterator. DuckDB took **0.300** and C OpenMP took **0.2375**. For materializing the result, the medians were **0.7178** for DuckDB and **0.9431** for the rnx iterator, with overlapping ranges. DuckDB times cover queries on in-memory tables. The other timings estimate per-pass cost from pairs of fresh processes. Host-wide slow periods accounted for about 13% of measurement time and affected all seven implementations, including two of the three 100M iterator dot rounds on one CPU.
+
+[Full tables and dot analysis](results/rnx-vs-duckdb-2026-12-15.md) · [One CPU](results/optiplex-fusion-1-2026-12-15-972ed017.png) · [Six kernels and startup](results/optiplex-duckdb-2026-12-15-972ed017.png) · [Reproduce](scripts/duckdb_showdown/README.md)
+
 ## Multi-core array operations
 
 ![Optiplex native rnx, Python libraries, C and Java parallel streams at 10M and 100M rows](results/optiplex-multicore-2026-12-14-41245327.png)
