@@ -165,8 +165,7 @@ def plans():
 
 
 def controls():
-	for lane in START:
-		startup(lane, False)
+	write("startup-controls.json", {lane: startup(lane, False) for lane in START})
 	with open("controls.jsonl", "x") as f:
 		for args in small():
 			save(f, run(*args))
@@ -178,7 +177,7 @@ def controls():
 				row["route"] = witness_route(row)
 				save(f, row)
 	plans()
-	write("controls.json", {p:sha(p) for p in ["controls.jsonl","observed.jsonl"] + sorted(map(str,Path(".").glob("plan-*.json")))})
+	write("controls.json", {p:sha(p) for p in ["startup-controls.json","controls.jsonl","observed.jsonl"] + sorted(map(str,Path(".").glob("plan-*.json")))})
 
 
 def sizing(short, long):

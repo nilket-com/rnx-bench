@@ -9,6 +9,7 @@ import subprocess
 import time
 
 import cli
+import thermal
 from fixtures import CAP, RUNGS, expected, expression, require, rune, writes
 
 HERE = Path(__file__).resolve().parent
@@ -72,17 +73,21 @@ def mask(threads):
 def launch(cmd, threads, lane, sql=None, timed=False, timeout=600):
 	affinity = os.sched_getaffinity(0)
 	environment = env(threads, lane)
+	cpus = mask(threads)
 	try:
-		os.sched_setaffinity(0, mask(threads))
-		require(sorted(os.sched_getaffinity(0)) == mask(threads), threads)
-		start = time.monotonic_ns() if timed else None
+		os.sched_setaffinity(0, cpus)
+		require(sorted(os.sched_getaffinity(0)) == cpus, threads)
+		before = thermal.snapshot(cpus)
+		start = time.monotonic_ns()
 		r = subprocess.run(cmd, text=True, capture_output=True, input=sql, timeout=timeout, env=environment)
 		elapsed = time.monotonic_ns()-start if timed else None
+		after = thermal.snapshot(cpus)
 	finally:
 		os.sched_setaffinity(0, affinity)
 	require(r.returncode == 0, (cmd, r.returncode, r.stderr[-1200:], r.stdout[-250:]))
-	return dict(cmd=list(map(str, cmd)), cpus=mask(threads), exit=r.returncode, elapsed=elapsed,
-		stdout=r.stdout, stderr=r.stderr)
+	return dict(cmd=list(map(str, cmd)), cpus=cpus, exit=r.returncode, start_ns=start,
+		elapsed=elapsed, stdout=r.stdout, stderr=r.stderr, thermal_before=before,
+		thermal_after=after, thermal_delta=thermal.difference(cpus, before, after))
 
 
 def command(cell, p, phase):

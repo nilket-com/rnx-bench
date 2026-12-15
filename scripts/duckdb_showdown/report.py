@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
+from thermal import COUNTERS, Timeline
 from fixtures import KERNELS, LANES, RUNGS, cells, require
 from run import HERE, RNX, check, sha
 from cli import CLI_SHA
@@ -21,12 +22,17 @@ def verify(row, c, p, phase, rnd=0):
 	return ns
 
 
+def check_startup(row, lane):
+	require(row["cmd"] == START[lane] and row["cpus"] == [4] and row["exit"] == 0
+		and not row["stderr"] and row["stdout"].strip() == "42", lane)
+
+
 def replay():
 	v, d, result = map(load, ["versions.json", "freeze.json", "RUN.json"])
 	require(result["status"] == "PASS" and sha("freeze.json") == result["freeze"], "run binding")
 	plans = {"plan-"+key(c)+".json" for c in plan_cells()}
 	controls = load("controls.json")
-	require(set(controls) == plans | {"controls.jsonl","observed.jsonl"}, "control manifest")
+	require(set(controls) == plans | {"startup-controls.json","controls.jsonl","observed.jsonl"}, "control manifest")
 	require(set(result["files"]) == {"samples.jsonl","startup.jsonl"}, "sample manifest")
 	require(set(d["files"]) == {"versions.json","controls.json","size.json","size.jsonl"}, "freeze manifest")
 	require(v["files"]["duckdb"] == CLI_SHA and set(d["skip"]) <= {"numpy","numexpr","polars","omp"}, "identity")
@@ -39,34 +45,47 @@ def replay():
 		if name.startswith("scripts/"):
 			require(sha(HERE/Path(name).name) == digest, name)
 	require("dirty=false" in v["rnx"] and v["rev"] in v["rnx"], v["rnx"])
+	control = Timeline()
+	warmups = load("startup-controls.json")
+	require(set(warmups) == set(START), "startup controls")
+	for lane in START:
+		check_startup(warmups[lane], lane)
+		control.record(warmups[lane], timed=False)
 	for row, args in zip(readrows("controls.jsonl"), small(), strict=True):
 		verify(row, *args)
+		control.record(row, timed=False)
 	routes = {}
 	for row, c in zip(readrows("observed.jsonl"), (c for c in cells() if c[0] in RNX), strict=True):
 		verify(row,c,1,"observe")
+		control.record(row, timed=False)
 		routes[c] = witness_route(row)
 		require(routes[c] == row["route"], c)
 	v["limits"] = []
 	for c in plan_cells():
 		plan = load("plan-"+key(c)+".json")
 		ops = plan_check(c, plan)
+		control.record(plan, timed=False)
 		require(ops == plan["ops"], c)
 		if ops is not None:
 			v["limits"].append([LABEL[c[0]], c[2], c[4], *ops])
+	pilot = Timeline()
 	pilots = {}
 	it = iter(readrows("size.jsonl"))
 	for c in cells():
 		pair = [next(it), next(it)]
 		for row,p in zip(pair,(1,4)):
 			verify(row,c,p,"size")
+			pilot.record(row)
 		pilots[key(c)] = sizing(*pair)
 	require(next(it,None) is None and pilots == d["pilots"] == load("size.json")["pilots"], "sizing")
 	require(d["seed"] == SEED and d["order"] == schedule(pilots,d["skip"]) and d["lights"] == list(lights()), "order")
 	projected = ROUNDS*sum(pilots[key(c)]["seconds"] for c in cells() if c[0] not in d["skip"])
 	require(projected == d["projected"] and d["size_seconds"] + 1.15*projected + 5 <= BUDGET, "budget")
+	measured = Timeline()
 	rows = {}
 	for row, (cell,p,rnd) in zip(readrows("samples.jsonl"), d["order"], strict=True):
 		rows[tuple(cell),p,rnd] = verify(row,cell,p,"measure",rnd)
+		measured.record(row)
 	slopes = {}
 	for c in cells():
 		if c[0] not in d["skip"]:
@@ -74,10 +93,11 @@ def replay():
 			slopes[c] = [(rows[c,4*k,r]-rows[c,k,r])/(3*k*c[3]) for r in range(1,ROUNDS+1)]
 	start = defaultdict(list)
 	for row,(lane,idx) in zip(readrows("startup.jsonl"), lights(), strict=True):
-		require((row["lane"],row["pair"],row["cmd"]) == (lane,idx,START[lane]), row)
-		require(row["exit"] == 0 and not row["stderr"] and row["stdout"].strip()=="42"
-			and row["cpus"] == [4] and row["elapsed"] > 0, row)
+		require((row["lane"],row["pair"]) == (lane,idx), lane)
+		check_startup(row, lane)
+		measured.record(row)
 		start[lane].append(row["elapsed"]/1e6)
+	v["thermal"] = (pilot, measured)
 	return v,d,result,slopes,routes,start
 
 
@@ -96,6 +116,32 @@ def table(names, rows):
 	for row in rows:
 		print("| " + " | ".join(map(str,row)) + " |")
 	print()
+
+
+def event(row):
+	if "cell" in row:
+		lane, op, term, n, threads = row["cell"]
+		task = [LABEL[lane], op, term, n, threads, row["round"] or "pilot", row["passes"]]
+	else:
+		task = [LABEL[row["lane"]], "startup", "exit", "—", 1, row["pair"]+1, 1]
+	counters = row["thermal_delta"]
+	affected = [", ".join(str(cpu) for cpu in row["cpus"] if counters[str(cpu)][name]) or "—"
+		for name in COUNTERS]
+	return [row["start_ns"], *task, *affected]
+
+
+def thermal_report(pilot, measured):
+	print("## Thermal throttle counters\n")
+	print(f"Counter increases occurred around {len(pilot.flags)} of {pilot.count} sizing launches "
+		f"and {len(measured.flags)} of {measured.count} measurement launches including startup. "
+		"All samples remain in the analysis. A counter increase can reflect other work on a shared "
+		"core or package. It does not establish that the child ran more slowly.\n")
+	if pilot.flags or measured.flags:
+		print("Each row identifies a process by its monotonic start time in nanoseconds. "
+			"The last columns list logical CPUs reporting an increase. "
+			"Several CPUs can report the same event. Startup rounds are one-based pair numbers.\n")
+		table(["Start ns","Lane","Expression","Terminal","Rows","CPUs","Round","Passes",
+			"Core CPUs","Package CPUs"], (event(row) for row in pilot.flags + measured.flags))
 
 
 def report(date, v,d,result,slopes,routes,start):
@@ -120,6 +166,7 @@ def report(date, v,d,result,slopes,routes,start):
 	print("Cold process with warm filesystem cache, CPU 4. Both print 42, rnx from source and DuckDB from SQL. Milliseconds from launch through exit.\n")
 	table(["Process","Median ms","All 21 samples in pair order"],
 		([LABEL[l],f"{median(vals):.3f}",", ".join(f"{x:.3f}" for x in vals)] for l,vals in start.items()))
+	thermal_report(*v["thermal"])
 	print("## Method\n")
 	print(f"Host {v['host']}, {next(s.split(':',1)[1].strip() for s in v['cpu'].splitlines() if s.startswith('Model name:'))}, {v['kernel']}. "
 		f"CPU 4 or logical CPUs 0–15. {v['gcc']}. Python, NumPy, NumExpr and Polars versions in that order: {v['python']}. "

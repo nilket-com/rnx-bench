@@ -121,6 +121,32 @@ Other lanes use process wall time. Constant setup cancels in the difference,
 but setup variation can still affect a slope. Keep all three values. A
 nonpositive slope suppresses that cell's headline. Never replace a sample.
 
+## Thermal throttle counters
+
+The Optiplex harness reads Linux `core_throttle_count` and
+`package_throttle_count` under each pinned CPU’s `thermal_throttle`
+directory. It requires readable nonnegative counters for CPU 4 and CPUs
+0–15. A missing or invalid reading stops the run. Counter resets invalidate
+the comparison within a phase.
+
+For every launch, the harness saves `thermal_before`, `thermal_after` and
+`thermal_delta`, keyed by logical CPU number and counter name. It records
+`start_ns` from the monotonic clock just before launching the child. Both
+snapshots are outside the timed interval. Untimed controls retain a null
+`elapsed` value. Both startup controls are in `startup-controls.json`.
+
+Replay verifies the CPU keys, recomputes the deltas and checks launch order
+within each phase. The report flags any sizing, measurement or startup
+process with a positive delta. Shared cores and packages can report the
+same event on several CPUs, so each launch counts once. The snapshots
+bracket the full child process, including DuckDB setup outside the query
+timer. They can include unrelated activity or activity during the reads.
+An increase alone cannot establish the cause or duration of a slowdown.
+Flags never filter samples or change the schedule, slopes or medians.
+
+For receipts from the December 15 showdown, use harness revision
+`7d8a9bae`. Those receipts predate the counter fields.
+
 ## Replay and publish
 
 Keep the raw directory and use the matching harness revision. From that
