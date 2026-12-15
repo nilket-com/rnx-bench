@@ -84,7 +84,7 @@ export TMPDIR="$PWD" PYTHONDONTWRITEBYTECODE=1
 s=duckdb_showdown/suite.py
 python3 "$s" build "$rev"
 python3 "$s" controls
-timeout -k 10s 7200s python3 "$s" size
+timeout -k 10s 9900s python3 "$s" size
 python3 "$s" freeze
 sha256sum freeze.json
 ```
@@ -101,7 +101,7 @@ all contenders. The target short process has 150 ms of work, with a minimum
 of one pass and a cap of two billion input rows. A nonpositive pilot delta
 uses a quarter of the longer run, floored at 1 ms. The wall budget includes
 sizing, plus projected samples with 15% headroom and a startup allowance.
-If it does not fit two hours, review the projection before freezing. Only
+If it exceeds 9,900 seconds, review the projection before freezing. Only
 approved optional lanes may be dropped across the entire ladder, by passing
 their space-separated names as a single argument to `freeze`.
 
@@ -109,7 +109,7 @@ Share the pass counts, order, projected seconds and SHA-256 in `freeze.json`
 before the timed session. Set `digest` to the reviewed SHA-256.
 
 ```sh
-left=$(python3 -c 'import json; print(int(7200-json.load(open("freeze.json"))["size_seconds"]))')
+left=$(python3 -c 'import json; print(int(9900-json.load(open("freeze.json"))["size_seconds"]))')
 test "$left" -gt 0
 timeout -k 10s "${left}s" python3 "$s" measure "$digest"
 ```

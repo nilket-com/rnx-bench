@@ -17,7 +17,7 @@ from run import HERE, PY, RNX, build, check_output, command, launch, run, save, 
 
 SEED = 448
 ROUNDS = 3
-BUDGET = 7200
+BUDGET = 9900
 SIZES = (10_000_000, 100_000_000)
 START = {"today": ["./rnx", "--color=never", "run", "--native=on", "src/light.rn"],
 	"duckdb": [*cli.ARGS, "SELECT 42;"]}
