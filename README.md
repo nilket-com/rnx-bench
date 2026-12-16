@@ -3,7 +3,7 @@
 Measurements of rnx and the Rune engine against other dynamic runtimes, with
 rerunnable harnesses, output checks and retained results.
 
-![SIMD crumble on strix. December 12 pipeline at 7bb75d49 and unchanged kernels at ae5e5175.](results/simd-crumble-2026-12-12-7bb75d49.png)
+![SIMD crumble on Optiplex, one CPU, at rnx a173bbe4 on December 16.](results/simd-crumble-2026-12-16-a173bbe4.png)
 
 ## Fused arrays and DuckDB
 
@@ -69,24 +69,24 @@ On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kern
 
 ## SIMD crumble
 
-Unchanged December 12 kernel medians in ns per element at 10M elements on strix CPU 4, rnx `ae5e5175`. Lower is faster. Polars and PyArrow may reuse cached counts.
+Kernel medians in ns per element at 10M elements on Optiplex CPU 4, rnx `a173bbe4`, December 16. Lower is faster. Polars and PyArrow may reuse cached counts. Earlier SIMD crumble reports ran on strix, so a difference from them mixes host and engine changes.
 
 | Contender | sum | dot | count | filtered | axpy | fused | cumsum |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| rnx | 0.485 | 0.608 | 0.089 | 0.635 | 0.637 | 0.785 | 0.644 |
-| numpy | 0.325 | 0.459 | 0.0245 | 2.61 | 1.47 | 1.78 | 2.14 |
-| pyarrow | 0.391 | 1.16 | 0.0029 | 1.77 | 1.41 | 1.53 | 1.63 |
-| pandas | 0.72 | 0.468 | 0.272 | 4.6 | 2.42 | 2.6 | 3.52 |
-| polars | 0.268 | 0.983 | 1.73e-05 | 0.972 | 1.32 | 1.48 | 2.45 |
-| Python | 3.25 | 16.6 | 1.42 | 11.1 | 27.8 | 27.5 | 18.7 |
-| C scalar | 0.54 | 0.651 | 0.178 | 0.565 | 0.777 | 0.86 | 0.717 |
-| C SIMD | 0.302 | 0.499 | 0.178 | 0.321 | 0.597 | 0.759 | 0.719 |
+| rnx | 0.534 | 0.678 | 0.101 | 0.734 | 0.684 | 0.828 | 0.672 |
+| numpy | 0.339 | 0.487 | 0.0267 | 2.7 | 1.58 | 1.84 | 2.37 |
+| pyarrow | 0.369 | 1.11 | 0.00345 | 1.69 | 1.39 | 1.52 | 1.72 |
+| pandas | 0.73 | 0.506 | 0.269 | 4.59 | 2.62 | 2.82 | 3.81 |
+| polars | 0.239 | 1.03 | 1.09e-05 | 0.947 | 1.45 | 1.6 | 2.62 |
+| Python | 2.64 | 19.9 | 2.21 | 11.1 | 31.2 | 29 | 21.1 |
+| C scalar | 0.51 | 0.61 | 0.202 | 0.544 | 0.728 | 0.83 | 0.669 |
+| C SIMD | 0.336 | 0.521 | 0.202 | 0.35 | 0.607 | 0.759 | 0.666 |
 
-At 10M elements, rnx AXPY fell from 0.831 to 0.637 ns per element and fused fell from 1.33 to 0.785 since [December 7](results/simd-crumble-2026-12-07-5860be67.md). The SIMD-enabled C build measured 0.597 and 0.759 respectively. These snapshots span several engine changes and include run-to-run variation.
+At 10M elements rnx was faster than numpy, pyarrow, pandas and polars on filtered, axpy, fused and cumsum, and within 1% of scalar C on fused and cumsum. The SIMD-enabled C build led those four.
 
-**December 12 pipeline at `7bb75d49`.** At 10M rows and 50% selected, rnx fused had the lowest median at **1.20 ns per row**, down from 4.52 on December 7. C SIMD with 128-row crumbs took 1.30, Polars lazy 1.66 and DuckDB 2.46. At 5% selected, Polars lazy led at 0.774 and rnx fused took 1.21.
+**Pipeline.** At 10M rows and 50% selected, C with 128-row crumbs took **1.28 ns per row** in the SIMD build, rnx fused 1.37, Polars lazy 1.85 and DuckDB 2.49. At 5% selected, Polars lazy led at 0.873 and rnx fused took 1.37. No native-entry witness was collected at this commit.
 
-[Full report](results/simd-crumble-2026-12-12-7bb75d49.md) · [December 7 pipeline](results/simd-crumble-2026-12-07-5860be67.md) · [Harness](scripts/simd_crumble/)
+[Full report](results/simd-crumble-2026-12-16-a173bbe4.md) · Strix reports: [December 12 pipeline](results/simd-crumble-2026-12-12-7bb75d49.md), [December 12 kernels](results/simd-crumble-2026-12-12-ae5e5175.md), [December 7](results/simd-crumble-2026-12-07-5860be67.md) · [Harness](scripts/simd_crumble/)
 
 <!-- column-0233:start -->
 ## Packed I64 comparisons — ADR 0233
