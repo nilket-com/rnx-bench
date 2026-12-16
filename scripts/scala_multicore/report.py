@@ -47,8 +47,34 @@ def headline(cell):
 	return median(cell["ns"])
 
 
+def spread_ratio(cell):
+	return max(cell["ns"]) / min(cell["ns"]) - 1
+
+
 def spread(cell):
-	return f"{100 * (max(cell['ns']) / min(cell['ns']) - 1):.0f}%"
+	return f"{100 * spread_ratio(cell):.0f}%"
+
+
+def versions(meta):
+	"""Scala, Scala CLI and JDK versions from the recorded version output."""
+	scala = dict(line.split(": ", 1) for line in meta["scala"].splitlines() if ": " in line)
+	jdk = meta["jdk"].splitlines()[0].split('"')[1]
+	return f"Scala {scala['Scala version (default)']} (Scala CLI {scala['Scala code runner version']}) on Temurin OpenJDK {jdk}"
+
+
+def throttling(meta, data):
+	"""Counter changes over the timed rounds. Every CPU repeats the package counter; HT siblings share a core counter."""
+	before, after = meta["thermal"]["before"], meta["thermal"]["after"]
+	delta = {cpu: {k: after[cpu][k] - before[cpu][k] for k in after[cpu]} for cpu in after}
+	package = max(d["package_throttle_count"] for d in delta.values())
+	core = max(d["core_throttle_count"] for d in delta.values())
+	cpus = sorted(int(c[3:]) for c, d in delta.items() if d["core_throttle_count"] == core)
+	worst = max(data, key=lambda c: spread_ratio(data[c]))
+	rnx = max(spread_ratio(v) for (c, _, _), v in data.items() if c == "rnx")
+	return (f"- Thermal throttle counters over the timed rounds: the package counter rose by {package:,} events. "
+		f"Per-core counters rose by at most {core:,} (CPUs {', '.join(map(str, cpus))}). Both programs ran interleaved in every round. "
+		f"The widest spread between a cell's fastest and slowest round was {100 * spread_ratio(data[worst]):.0f}% ({dict(rnx='rnx', scala='Scala')[worst[0]]} {LABEL[worst[1]]} at {worst[2] // 10**6}M), "
+		f"and for rnx {100 * rnx:.0f}%.")
 
 
 def verdict(r, s):
@@ -64,16 +90,12 @@ def route_text(meta, kernel, n):
 
 def markdown(meta, data, date, png):
 	rev = meta["rev"][:8]
-	scala = meta["scala"].splitlines()[0].strip()
-	jdk = meta["jdk"].splitlines()[0].strip()
 	power = meta["power"]
-	throttle = {key: sum(cpu[key] for cpu in meta["thermal"]["after"].values()) - sum(cpu[key] for cpu in meta["thermal"]["before"].values())
-		for key in next(iter(meta["thermal"]["after"].values()))}
 	lines = [
 		f"# rnx vs Scala 3 on 16 CPUs · {meta['host']} · {date}",
 		"",
 		f"Measured on {meta['host']} ({meta['cpu']}, CPUs 0–15, package power limited to {power['long_term']:.0f} W long term and {power['short_term']:.0f} W short term) "
-		f"with published rnx `{rev}` and Scala 3 (`{scala}`) on `{jdk}`. Both programs had all 16 CPUs. "
+		f"with published rnx `{rev}` and {versions(meta)}. Both programs had all 16 CPUs. "
 		"Scala runs each kernel on JDK parallel streams with the common ForkJoin pool (15 workers plus the calling thread), the multi-core route a Scala 3 program has without extra libraries. "
 		"rnx ran its native multi-core paths; a witness build of the same commit reported every kernel's route at each size, and each route row below comes from that report.",
 		"",
@@ -118,7 +140,7 @@ def markdown(meta, data, date, png):
 		"- The single-CPU comparison's sum, dot and filtered loops reduce in source order, which rnx keeps on one core by design. These runs use the array terminals that rnx runs on several cores.",
 		"- rnx runs at most 8 workers. The JDK pool uses up to 16 threads.",
 		"- cumsum is a scan. Scala uses the JDK's parallel prefix. rnx at this commit runs the loop as a live writer with one participant.",
-		f"- Thermal throttle counter changes over the timed rounds, summed over CPUs 0–15: {', '.join(f'{k} {v}' for k, v in throttle.items())}.",
+		throttling(meta, data),
 		f"- The run took {meta['seconds']} s, including the build, checks and sizing. The run directory keeps `runs.jsonl` (sha256 `{meta['runs'][:16]}…`) and `meta.json` with file digests and versions.",
 		"",
 	]

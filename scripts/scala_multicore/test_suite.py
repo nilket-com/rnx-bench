@@ -1,7 +1,7 @@
 """Deterministic tests. No external runtimes or measurements required."""
 import unittest
 
-from report import cells, headline
+from report import cells, headline, throttling, versions
 from rnx_vs_scala import expected_crumble_checksum, rune_crumble_source
 from suite import CONTENDERS, KERNELS, ROUNDS, SIZES, TERMINALS, route, rune_source
 
@@ -86,6 +86,18 @@ class Report(unittest.TestCase):
 		self.assertEqual(headline(data["rnx", "sum", SIZES[0]]), 0.25)
 		self.assertEqual(headline(data["scala", "cumsum", SIZES[1]]), 0.5)
 		self.assertEqual(data["rnx", "dot", SIZES[0]]["busy"], [8.0] * ROUNDS)
+
+	def test_versions_and_throttling(self):
+		meta = dict(scala="Scala code runner version: 1.18.0\nScala version (default): 3.10.1\n",
+			jdk='openjdk version "25.0.5.1" 2026-11-17 LTS\nOpenJDK Runtime Environment\n',
+			thermal=dict(before={f"cpu{i}": dict(core_throttle_count=0, package_throttle_count=10) for i in range(4)},
+				after={f"cpu{i}": dict(core_throttle_count=9 if i in (2, 3) else 1, package_throttle_count=15) for i in range(4)}))
+		self.assertEqual(versions(meta), "Scala 3.10.1 (Scala CLI 1.18.0) on Temurin OpenJDK 25.0.5.1")
+		ns = {("rnx", "sum", 1): dict(ns=[1.0, 1.01]), ("scala", "dot", 2_000_000): dict(ns=[1.0, 1.5])}
+		text = throttling(meta, ns)
+		self.assertIn("package counter rose by 5 events", text)
+		self.assertIn("at most 9 (CPUs 2, 3)", text)
+		self.assertIn("was 50% (Scala dot at 2M), and for rnx 1%", text)
 
 
 if __name__ == "__main__":
