@@ -6,10 +6,12 @@ import re
 import unittest
 
 import cli
+import gate
 from fixtures import RUNGS, cells, expected, expression, rune, stages
-from report import headline, verify
+from report import checked, headline, verify
 from run import command, env
-from suite import key, plan_cells, plan_check, plan_command, schedule, sizing, witness_route
+from thermal import Timeline
+from suite import key, order_pairs, plan_cells, plan_check, plan_command, schedule, size_pairs, sizing, witness_route
 
 
 class Harness(unittest.TestCase):
@@ -125,6 +127,88 @@ Run Time (s): real 0.003 user 0.004102 sys 0.000127
 		self.assertIsNone(headline([4,0,3]))
 		row = dict(cell=jobs[-1],ns=1_000_000,elapsed=10_000_000)
 		self.assertEqual(sizing(row,row)["k"],20)
+
+	def test_gate(self):
+		x = 1
+		for n in range(300):
+			self.assertEqual(gate.lcg(n), x)
+			x = (x*6364136223846793005 + 1442695040888963407) % 2**64
+		clock = [0]
+		def check(ms):
+			clock[0] += 1
+			return dict(phase="pace", cmd=gate.PACE, cpus=[4], exit=0, stdout=gate.OUT, stderr="",
+				elapsed=ms*10**6, start_ns=clock[0])
+		def session(times, pairs):
+			stream, slept = [], []
+			script = iter(times)
+			def pace():
+				stream.append(check(next(script)))
+				return stream[-1]
+			def take(item, attempt):
+				stream.append(dict(item=item, attempt=attempt))
+			gate.drive(gate.Gate(), pace, pairs, take, slept.append)
+			self.assertIsNone(next(script, None))
+			return stream, slept
+		pairs = [("a1", "a4"), ("b1", "b4"), ("c1", "c4"), ("d1", "d4")]
+		calm = [40]*gate.CALIBRATE
+		# a: two slow checks, a slow check after the pair, then a clean retake. b: clean.
+		# c: the gate gives up after TRIES slow checks and the retake also ends slow.
+		# d: the gate gives up, the host recovers during the pair, and the pair is retaken.
+		times = (calm + [200, 200, 41, 190, 42, 40] + [40, 40] + [200]*gate.TRIES + [200, 45, 200]
+			+ [200]*gate.TRIES + [40, 40, 40])
+		stream, slept = session(times, pairs)
+		self.assertEqual(slept, [1]*gate.CALIBRATE + [gate.WAIT]*2 + [gate.WAIT]*(gate.TRIES-1)*2)
+		def verify(row, item):
+			self.assertEqual(row["item"], item)
+		kept = gate.replay(gate.Gate(), stream, pairs, verify)
+		self.assertEqual([(attempt, guarded) for _, attempt, guarded in kept], [(2, True), (1, True), (2, False), (2, True)])
+		seeded = gate.Gate(40*10**6)
+		self.assertTrue(seeded.check(check(50)))
+		self.assertFalse(seeded.check(check(51)))
+		self.assertEqual(seeded.best, 40*10**6)
+		self.assertEqual([[r["item"] for r in rows] for rows, _, _ in kept], [list(p) for p in pairs])
+		samples = [i for i, r in enumerate(stream) if "item" in r]
+		for bad in (stream[:samples[2]] + stream[samples[4]-1:], stream[:-1], stream + [check(40)],
+				[r | dict(attempt=1) if "item" in r else r for r in stream],
+				[r | dict(stdout="0\n") if r is stream[3] else r for r in stream],
+				[r | dict(cpus=[0]) if r is stream[gate.CALIBRATE] else r for r in stream]):
+			with self.assertRaises((ValueError, StopIteration)):
+				gate.replay(gate.Gate(), bad, pairs, verify)
+		order = schedule({key(c):dict(k=2) for c in cells()},[])
+		self.assertEqual(len(order_pairs(order)), 3*328)
+		with self.assertRaises(ValueError):
+			order_pairs(order[1:-1])
+		self.assertEqual(size_pairs()[0][1], (next(iter(cells())), 4, 0))
+
+	def test_gate_timeline(self):
+		clock = [0]
+		def stamp(row, ms):
+			counts = {"4": dict(core_throttle_count=0, package_throttle_count=0)}
+			row.update(start_ns=clock[0], elapsed=ms*10**6, cpus=[4], thermal_before=counts,
+				thermal_after=counts, thermal_delta=counts)
+			clock[0] += ms*10**6 + 1
+			return row
+		times = iter([40]*gate.CALIBRATE + [200, 41, 190, 40, 40])
+		stream = []
+		def pace():
+			stream.append(stamp(dict(phase="pace", cmd=gate.PACE, exit=0, stdout=gate.OUT, stderr=""), next(times)))
+			return stream[-1]
+		def take(item, attempt):
+			stream.append(stamp(dict(item=item, attempt=attempt), 100))
+		gate.drive(gate.Gate(), pace, [("a1", "a4")], take, lambda seconds: None)
+		def verify(row, item):
+			self.assertEqual(row["item"], item)
+		def replay(rows):
+			return gate.replay(gate.Gate(), checked(rows, Timeline()), [("a1", "a4")], verify)
+		self.assertEqual([attempt for _, attempt, _ in replay(stream)], [2])
+		first = next(i for i, r in enumerate(stream) if r.get("attempt") == 1)
+		pace_row = gate.CALIBRATE + 1
+		overlap = [r | dict(start_ns=stream[pace_row-1]["start_ns"]) if i == pace_row else r for i, r in enumerate(stream)]
+		superseded = [r | dict(thermal_delta={"4": dict(core_throttle_count=1, package_throttle_count=0)})
+			if i == first else r for i, r in enumerate(stream)]
+		for bad in (overlap, superseded):
+			with self.assertRaises(ValueError):
+				replay(bad)
 
 
 if __name__ == "__main__":

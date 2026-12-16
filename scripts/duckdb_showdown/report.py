@@ -4,12 +4,13 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
+import gate
 from thermal import COUNTERS, Timeline
 from fixtures import KERNELS, LANES, RUNGS, cells, require
 from run import HERE, RNX, check, sha
 from cli import CLI_SHA
 from suite import (BUDGET, ROUNDS, SEED, SIZES, START, key, lights, load,
-	plan_cells, plan_check, readrows, schedule, sizing, small, witness_route)
+	order_pairs, plan_cells, plan_check, readrows, schedule, size_pairs, sizing, small, witness_route)
 
 LABEL = dict(iter="rnx iterator", today="rnx today", duckdb="DuckDB", numpy="NumPy",
 	numexpr="NumExpr", polars="Polars", omp="C OpenMP")
@@ -20,6 +21,13 @@ def verify(row, c, p, phase, rnd=0):
 	ns = check(row)
 	require(row["ns"] == ns, (c, p, ns))
 	return ns
+
+
+def checked(rows, timeline):
+	"""Check every launch of a stream in order, gate checks and superseded attempts included."""
+	for row in rows:
+		timeline.record(row)
+		yield row
 
 
 def check_startup(row, lane):
@@ -70,22 +78,28 @@ def replay():
 			v["limits"].append([LABEL[c[0]], c[2], c[4], *ops])
 	pilot = Timeline()
 	pilots = {}
-	it = iter(readrows("size.jsonl"))
-	for c in cells():
-		pair = [next(it), next(it)]
-		for row,p in zip(pair,(1,4)):
-			verify(row,c,p,"size")
+	sized = gate.Gate()
+	kept = gate.replay(sized, checked(readrows("size.jsonl"), Timeline()), size_pairs(),
+		lambda row, item: verify(row, item[0], item[1], "size", item[2]))
+	for c, (pair, _, _) in zip(cells(), kept, strict=True):
+		for row in pair:
 			pilot.record(row)
 		pilots[key(c)] = sizing(*pair)
-	require(next(it,None) is None and pilots == d["pilots"] == load("size.json")["pilots"], "sizing")
+	require(pilots == d["pilots"] == load("size.json")["pilots"], "sizing")
 	require(d["seed"] == SEED and d["order"] == schedule(pilots,d["skip"]) and d["lights"] == list(lights()), "order")
 	projected = ROUNDS*sum(pilots[key(c)]["seconds"] for c in cells() if c[0] not in d["skip"])
 	require(projected == d["projected"] and d["size_seconds"] + 1.15*projected + 5 <= BUDGET, "budget")
 	measured = Timeline()
 	rows = {}
-	for row, (cell,p,rnd) in zip(readrows("samples.jsonl"), d["order"], strict=True):
-		rows[tuple(cell),p,rnd] = verify(row,cell,p,"measure",rnd)
-		measured.record(row)
+	timed = gate.Gate(sized.best)
+	launches = Timeline()
+	used = gate.replay(timed, checked(readrows("samples.jsonl"), launches), order_pairs(d["order"]),
+		lambda row, item: verify(row, item[0], item[1], "measure", item[2]))
+	for pair, _, _ in used:
+		for row in pair:
+			rows[tuple(row["cell"]),row["passes"],row["round"]] = row["ns"]
+			measured.record(row)
+	v["gate"] = [("Sizing", sized, kept), ("Measurement", timed, used)]
 	slopes = {}
 	for c in cells():
 		if c[0] not in d["skip"]:
@@ -96,6 +110,7 @@ def replay():
 		require((row["lane"],row["pair"]) == (lane,idx), lane)
 		check_startup(row, lane)
 		measured.record(row)
+		launches.record(row)
 		start[lane].append(row["elapsed"]/1e6)
 	v["thermal"] = (pilot, measured)
 	return v,d,result,slopes,routes,start
@@ -132,9 +147,9 @@ def event(row):
 
 def thermal_report(pilot, measured):
 	print("## Thermal throttle counters\n")
-	print(f"Counter increases occurred around {len(pilot.flags)} of {pilot.count} sizing launches "
-		f"and {len(measured.flags)} of {measured.count} measurement launches including startup. "
-		"All samples remain in the analysis. A counter increase can reflect other work on a shared "
+	print(f"Counter increases occurred around {len(pilot.flags)} of {pilot.count} kept sizing launches "
+		f"and {len(measured.flags)} of {measured.count} kept measurement launches including startup. "
+		"Every kept sample remains in the analysis. A counter increase can reflect other work on a shared "
 		"core or package. It does not establish that the child ran more slowly.\n")
 	if pilot.flags or measured.flags:
 		print("Each row identifies a process by its monotonic start time in nanoseconds. "
@@ -142,6 +157,25 @@ def thermal_report(pilot, measured):
 			"Several CPUs can report the same event. Startup rounds are one-based pair numbers.\n")
 		table(["Start ns","Lane","Expression","Terminal","Rows","CPUs","Round","Passes",
 			"Core CPUs","Package CPUs"], (event(row) for row in pilot.flags + measured.flags))
+
+
+def gate_report(phases):
+	print("## Host-speed gate\n")
+	print(f"A fixed check of {gate.ITERATIONS:,} dependent integer steps runs on CPU 4 before and after every "
+		f"timed pair, in sizing and in measurement. A pair starts after the first check within {gate.LIMIT} times "
+		f"the fastest check so far or after {gate.TRIES} checks {gate.WAIT} s apart, whichever comes first. "
+		"Measurement starts from the fastest sizing check. A pair is retaken once unless the checks "
+		"before and after it were both fast, and the retake is kept. Both attempts remain in "
+		"the receipts. Startup samples run without the gate.\n")
+	table(["Phase","Checks","Slow checks","Fastest ms","Pairs","Retaken","Kept without a fast check on both sides"],
+		([name, len(g.checks), sum(not fast for _,_,fast in g.checks), f"{g.best/1e6:.2f}", len(kept),
+		sum(attempt == 2 for _,attempt,_ in kept), sum(not guarded for _,_,guarded in kept)]
+		for name, g, kept in phases))
+	loose = [(name, pair[0]) for name, _, kept in phases for pair, _, guarded in kept if not guarded]
+	if loose:
+		print("Kept pairs without a fast check on both sides:\n")
+		table(["Phase","Lane","Expression","Terminal","Rows","CPUs","Round"],
+			([name, LABEL[row["cell"][0]], *row["cell"][1:], row["round"] or "pilot"] for name, row in loose))
 
 
 def report(date, v,d,result,slopes,routes,start):
@@ -167,6 +201,7 @@ def report(date, v,d,result,slopes,routes,start):
 	table(["Process","Median ms","All 21 samples in pair order"],
 		([LABEL[l],f"{median(vals):.3f}",", ".join(f"{x:.3f}" for x in vals)] for l,vals in start.items()))
 	thermal_report(*v["thermal"])
+	gate_report(v["gate"])
 	print("## Method\n")
 	print(f"Host {v['host']}, {next(s.split(':',1)[1].strip() for s in v['cpu'].splitlines() if s.startswith('Model name:'))}, {v['kernel']}. "
 		f"CPU 4 or logical CPUs 0–15. {v['gcc']}. Python, NumPy, NumExpr and Polars versions in that order: {v['python']}. "
@@ -175,7 +210,7 @@ def report(date, v,d,result,slopes,routes,start):
 
 rnx iterator runs a generated F64X2 terminal. The current form uses dot directly for the first sum, otherwise a single while writer into a newly filled array and, for sums, a subsequent array reduction. The six kernels use the sum and dot methods, positive-only filtered sum and cumulative sum loops, independent AXPY into z = b + 0.5×a (no carried mutation), and fused z = a×b+a. Kernel destination buffers are reused by rnx. DuckDB filters with WHERE and uses a Window over ORDER BY i for the cumulative sum. Ordering is included in the query time.
 
-The CLI builds an in-memory table from range before timing. Compression is forced off and every physical input and output segment checked. Real compressible inputs could benefit from DuckDB compression. Every write uses CREATE OR REPLACE TABLE AS SELECT, materializing DuckDB storage. rnx collect allocates an Array. DuckDB time is the sum of CLI .timer real seconds (millisecond resolution), excluding setup, storage checks and checksum queries. Other lanes use process wall time including input construction. Each round pairs fresh k and 4k processes, with pass counts sized once and frozen before measurement. Dividing the difference by 3kn removes constant overhead, though variation in load and startup remains. Timings use three shuffled rounds with seed 448. See all slopes below.
+The CLI builds an in-memory table from range before timing. Compression is forced off and every physical input and output segment checked. Real compressible inputs could benefit from DuckDB compression. Every write uses CREATE OR REPLACE TABLE AS SELECT, materializing DuckDB storage. rnx collect allocates an Array. DuckDB time is the sum of CLI .timer real seconds (millisecond resolution), excluding setup, storage checks and checksum queries. Other lanes use process wall time including input construction. Each round pairs fresh k and 4k processes, with pass counts sized once and frozen before measurement. Each pair runs between two host-speed checks, described above. Dividing the difference by 3kn removes constant overhead, though variation in load and startup remains. Timings use three shuffled rounds with seed 448. See all slopes below.
 
 The unmodified rnx runner requests native code. A separate witness checks the generated route and counts workers doing jobs on one pass at each size and mask. The rnx limit is eight. DuckDB settings, Polars pool and NumExpr pool were checked at 1 or 16, which need not mean every worker did work. NumExpr reductions may be serial. NumPy evaluates the dot reduction as `(a*b).sum()` using single-threaded operations. No BLAS `np.dot` call is made. C OpenMP uses static scheduling, 1 or 16 team members, eight explicit reduction lanes and a compiler memory barrier per pass. C collect allocates and frees the destination each pass with plain malloc and free, so the slope includes any first-touch costs. GCC uses -O3 -march=native -ffp-contract=off without fast-math. Disassembly shows 256-bit packed FP instructions on this AVX2 machine.
 

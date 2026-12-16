@@ -54,6 +54,7 @@ def build():
 	Path("ops.h").write_text(header())
 	subprocess.run(["gcc", *FLAGS, "-I.", HERE/"ceiling.c", "-o", "ceiling"],
 		check=True, env=env(1,"omp"))
+	subprocess.run(["gcc", "-O2", HERE/"pace.c", "-o", "pace"], check=True, env=env(1,"pace"))
 	asm = check_output(["objdump", "-d", "ceiling"])
 	Path("ceiling.asm").write_text(asm)
 	widths = {}

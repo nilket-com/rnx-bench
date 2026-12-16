@@ -12,6 +12,7 @@ import subprocess
 import time
 
 import cli
+import gate
 from fixtures import cells, require, writes
 from run import HERE, PY, RNX, build, check_output, command, launch, run, save, sha
 
@@ -47,7 +48,7 @@ def readrows(path):
 
 def fingerprints():
 	names = ["rnx", "witness", "witness.patch", "runner.sha256", "version", "ceiling",
-		"ceiling.asm", "ops.h", "duckdb", "src/light.rn"]
+		"ceiling.asm", "ops.h", "duckdb", "src/light.rn", "pace"]
 	return {**{s: sha(s) for s in names}, "python": sha(PY),
 		**{"scripts/"+s.name: sha(s) for s in sorted(HERE.iterdir()) if s.suffix in (".py",".sh",".c")}}
 
@@ -203,19 +204,43 @@ def sizing(short, long):
 	return dict(k=k, seconds=seconds, pilot_step=step, delta=l-s)
 
 
+def pace(f):
+	row = launch(gate.PACE, 1, "pace", timed=True)
+	row["phase"] = "pace"
+	save(f, row)
+	return row
+
+
+def paced(f, pairs, phase, best=None):
+	"""Run each pair through the host-speed gate. Returns the last attempt of every sample."""
+	kept = {}
+	def take(item, attempt):
+		cell, p, rnd = item
+		row = run(cell, p, phase, rnd)
+		row["attempt"] = attempt
+		save(f, row)
+		kept[tuple(cell), p, rnd] = row
+	gate.drive(gate.Gate(best), lambda: pace(f), pairs, take, time.sleep)
+	return kept
+
+
+def size_pairs():
+	return [((c, 1, 0), (c, 4, 0)) for c in cells()]
+
+
+def order_pairs(order):
+	pairs = list(zip(order[0::2], order[1::2]))
+	require(all(a[0] == b[0] and a[2] == b[2] and a[1] != b[1] for a, b in pairs), "pair order")
+	return pairs
+
+
 def size():
 	for name, digest in load("controls.json").items():
 		require(sha(name) == digest, name)
 	begin = time.monotonic()
-	pilots = {}
 	with open("size.jsonl", "x") as f:
-		for c in cells():
-			pair = []
-			for p in (1, 4):
-				row = run(c, p, "size")
-				save(f, row)
-				pair.append(row)
-			pilots[key(c)] = sizing(*pair)
+		kept = paced(f, size_pairs(), "size")
+	pilots = {key(c): sizing(kept[c, 1, 0], kept[c, 4, 0]) for c in cells()}
 	write("size.json", dict(pilots=pilots, seconds=time.monotonic()-begin,
 		prediction=sum(v["seconds"] for v in pilots.values())*ROUNDS, sha=sha("size.jsonl")))
 
@@ -261,9 +286,10 @@ def measure(digest):
 	for p, h in {**d["files"], **load("controls.json")}.items():
 		require(sha(p) == h, p)
 	begin = time.monotonic()
+	# Start from the fastest sizing check, so a slow period at the start cannot raise the baseline.
+	best = min(row["elapsed"] for row in readrows("size.jsonl") if row.get("phase") == "pace")
 	with open("samples.jsonl", "x") as f:
-		for cell, p, rnd in d["order"]:
-			save(f, run(cell, p, "measure", rnd))
+		paced(f, order_pairs(d["order"]), "measure", best)
 	with open("startup.jsonl", "x") as f:
 		for lane, i in d["lights"]:
 			save(f, dict(lane=lane, pair=i, **startup(lane, True)))

@@ -121,5 +121,5 @@ class Thermal(TestCase):
 		out = StringIO()
 		with redirect_stdout(out):
 			report.thermal_report(pilot, measured)
-		self.assertIn("1 of 2 measurement launches", out.getvalue())
+		self.assertIn("1 of 2 kept measurement launches", out.getvalue())
 		self.assertIn("| 14 | rnx today | startup | exit | — | 1 | 1 | 1 | — | 4 |", out.getvalue())

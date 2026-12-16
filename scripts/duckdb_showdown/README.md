@@ -106,7 +106,8 @@ uses a quarter of the longer run, floored at 1 ms. The wall budget includes
 sizing, plus projected samples with 15% headroom and a startup allowance.
 If it exceeds 9,900 seconds, review the projection before freezing. Only
 approved optional lanes may be dropped across the entire ladder, by passing
-their space-separated names as a single argument to `freeze`.
+their space-separated names as a single argument to `freeze`. Each pilot
+pair runs through the host-speed gate below.
 
 Share the pass counts, order, projected seconds and SHA-256 in `freeze.json`
 before the timed session. Set `digest` to the reviewed SHA-256.
@@ -122,7 +123,31 @@ within each pair. For k and 4k passes over n rows the slope in ns per row is
 `(T4k - Tk)/(3*k*n)`. DuckDB uses summed CLI .timer real query times.
 Other lanes use process wall time. Constant setup cancels in the difference,
 but setup variation can still affect a slope. Keep all three values. A
-nonpositive slope suppresses that cell's headline. Never replace a sample.
+nonpositive slope suppresses that cell's headline. Only the host-speed gate
+retakes a pair, and both attempts stay in the receipts.
+
+## Host-speed gate
+
+Optiplex has host-wide slow periods lasting tens of seconds. In the
+December 16 run at `a173bbe4`, before this gate, they covered about 29% of
+measurement time and slowed every lane, DuckDB included, by up to six times
+on compute-bound work, while the thermal throttle counters rarely moved.
+
+`pace.c` runs 50,000,000 dependent integer steps on CPU 4, about 40 ms at
+full clock, and prints its final state, which replay compares with
+`gate.lcg`. Nine checks one second apart open sizing and measurement, and
+measurement also starts from the fastest sizing check. Before every timed
+pair the harness runs checks 5 seconds apart until one finishes within 1.25
+times the fastest check so far or 24 checks have run, whichever comes first.
+After the pair it
+runs one more check. Unless the checks before and after the pair were both
+fast, the pair is retaken once through the same gate and the retake is
+kept, whatever its checks show.
+
+Checks and both attempts are saved in `size.jsonl` or `samples.jsonl`, and
+replay re-derives every decision from them. The report counts checks, slow
+checks, retakes and kept pairs without a fast check on both sides, and
+lists those pairs. Startup pairs and controls run without the gate.
 
 ## Thermal throttle counters
 
@@ -139,8 +164,9 @@ snapshots are outside the timed interval. Untimed controls retain a null
 `elapsed` value. Both startup controls are in `startup-controls.json`.
 
 Replay verifies the CPU keys, recomputes the deltas and checks launch order
-within each phase. The report flags any sizing, measurement or startup
-process with a positive delta. Shared cores and packages can report the
+within each phase for every launch, including gate checks and superseded
+attempts. The report flags kept sizing and measurement launches and startup
+processes with a positive delta. Shared cores and packages can report the
 same event on several CPUs, so each launch counts once. The snapshots
 bracket the full child process, including DuckDB setup outside the query
 timer. They can include unrelated activity or activity during the reads.
