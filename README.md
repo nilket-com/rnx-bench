@@ -7,11 +7,11 @@ rerunnable harnesses, output checks and retained results.
 
 ## Fused arrays and DuckDB
 
-![Optiplex fusion ladder with CPUs 0–15 available, 10M and 100M rows](results/optiplex-fusion-16-2026-12-16-a173bbe4.png)
+![Optiplex fusion ladder with CPUs 0–15 available, 10M and 100M rows](results/optiplex-fusion-16-2026-12-16-71a663ae.png)
 
-At 100M rows with CPUs 0–15 available, rnx `a173bbe4` computed and summed `a×b + 0.5×a − b` in **0.234 ns per row** using a fused iterator. DuckDB took **0.310** and C OpenMP took **0.239**. Materializing the result, DuckDB was faster in every round, with a median of **0.750** against **0.954** for the rnx iterator. On the 32-operation limits rung, rnx summed in **0.235** against **1.10** for DuckDB. DuckDB times cover queries on in-memory tables. The other timings estimate per-pass cost from pairs of fresh processes. Optiplex now holds its package power limit at 100 W, below the level at which its board forces every core to 800 MHz, and none of the 1,977 host-speed checks in this run was slow.
+At 100M rows with CPUs 0–15 available, rnx `71a663ae` computed and summed `a×b + 0.5×a − b` in **0.2345 ns per row** using a fused iterator. DuckDB took **0.31** and C OpenMP took **0.2405**. Materializing the result, DuckDB was faster in every round, with a median of **0.75** against **0.9405** for the rnx iterator. On the 32-operation limits rung, rnx summed in **0.2359** against **1.115** for DuckDB. In the six kernels, rnx was faster than DuckDB in every round of all 24 size, CPU and kernel cells. The filtered sum now runs `x.iter().sum_if(|a| a > 0.0)` from ADR 0451: at 100M rows with CPUs 0–15 available it took **0.1134 ns per row** against **0.1804** for DuckDB, where the hand-written loop measured at `a173bbe4` took 0.741. DuckDB times cover queries on in-memory tables. The other timings estimate per-pass cost from pairs of fresh processes. Optiplex holds its package power limit at 100 W, below the level at which its board forces every core to 800 MHz, and none of the 1,977 host-speed checks in this run was slow.
 
-[Full tables](results/rnx-vs-duckdb-2026-12-16.md) · [One CPU](results/optiplex-fusion-1-2026-12-16-a173bbe4.png) · [Six kernels and startup](results/optiplex-duckdb-2026-12-16-a173bbe4.png) · [Reproduce](scripts/duckdb_showdown/README.md) · Previous report at [`972ed017`](results/rnx-vs-duckdb-2026-12-15.md), measured under the old 190 W limits
+[Full tables](results/rnx-vs-duckdb-2026-12-16-71a663ae.md) · [One CPU](results/optiplex-fusion-1-2026-12-16-71a663ae.png) · [Six kernels and startup](results/optiplex-duckdb-2026-12-16-71a663ae.png) · [Reproduce](scripts/duckdb_showdown/README.md) · Previous reports at [`a173bbe4`](results/rnx-vs-duckdb-2026-12-16.md), with the filtered-sum loop, and at [`972ed017`](results/rnx-vs-duckdb-2026-12-15.md), under the old 190 W limits
 
 ## Multi-core array operations
 

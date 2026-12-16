@@ -185,6 +185,8 @@ Flags never filter samples or change the schedule, slopes or medians.
 
 For receipts from the December 15 showdown, use harness revision
 `7d8a9bae`. Those receipts predate the counter fields.
+For receipts from the December 16 run at `a173bbe4`, use harness revision
+`6b489a58`. Its filtered kernel is a hand-written loop, not `sum_if`.
 
 ## Replay and publish
 
