@@ -97,6 +97,15 @@ Run Time (s): real 0.003 user 0.004102 sys 0.000127
 		self.assertEqual(route(fill+"ITER 10000000 true\nWRITE 10000000 [3, 5]",terminal="collect"),[["F64X2",2]])
 		self.assertEqual(route(fill+"RED 10000000 false [1]","today"),[["no tiled writer",1],["reduce",1]])
 		self.assertEqual(witness_route(dict(cell=("iter","four","sum",10000000,1),stderr=it+"RED 10000000 true [1]")),[["F64X2",1]])
+		def kernel(stderr, threads=16):
+			return witness_route(dict(cell=("today","filtered","kernel",10000000,threads),stderr=stderr))
+		self.assertEqual(kernel(fill+red),[["reduce",2]])
+		self.assertEqual(kernel("",1),[["serial sum_if",1]])
+		for bad in (fill, fill+red.replace("true","false"), fill+red+"\n"+red):
+			with self.assertRaises(ValueError):
+				kernel(bad)
+		with self.assertRaises(ValueError):
+			kernel("RED 10000000 true [1]", 1)
 		for bad in (it+red,fill+red,fill+it,fill+it+it+red,fill+it+red.replace("true","false"),fill+it+red.replace("1, 2","0, 1")):
 			with self.assertRaises(ValueError):
 				route(bad)

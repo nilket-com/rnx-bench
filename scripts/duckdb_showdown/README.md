@@ -49,7 +49,8 @@ report the counts. These checks describe plans, not CPU instruction counts.
   multiply-add. No fast-math or reassociation flags are used.
 
 The six kernels use rnx today and DuckDB. They cover sum, dot, positive-only
-sum, independent AXPY into a separate destination, fused write and cumulative
+sum through `x.iter().sum_if(|a| a > 0.0)` (ADR 0451, so the runner must be
+`71a663ae` or later), independent AXPY into a separate destination, fused write and cumulative
 sum. rnx reuses kernel destinations. DuckDB creates or replaces a table per
 write. Cumulative sum orders by index, with EXPLAIN kept for both sizes and
 masks. The 21 startup pairs print 42 from source or SQL on CPU 4.

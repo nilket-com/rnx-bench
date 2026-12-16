@@ -127,7 +127,8 @@ def rune(lane, op, term, n, passes, full=False):
 	elif op == "sum":
 		lines.append("total += x.sum();")
 	elif op == "filtered":
-		lines += ["let s = 0.0; let j = 0;", "while j < n { let a = x[j]; if a > 0.0 { s += a; } j += 1; }", "total += s;"]
+		# ADR 0451, published at 71a663ae, runs this terminal on several cores.
+		lines.append("total += x.iter().sum_if(|a| a > 0.0);")
 	else:
 		if term != "kernel":
 			lines.append(buf)

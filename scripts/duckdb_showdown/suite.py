@@ -110,7 +110,7 @@ def witness_route(row):
 			active = sum(c > 0 for c in counts)
 			require(1 <= active <= min(8, threads) and counts[0] > 0, line)
 			if fields[0] == "RED":
-				require(fields[2] == str(lane == "iter").lower(), line)
+				require(fields[2] == str(lane == "iter" or op == "filtered").lower(), line)
 			events.append(("reduce" if fields[0] == "RED" else "parallel writer", active))
 		elif line.startswith("TILE "):
 			_, length, live, end = line.split()
@@ -130,13 +130,14 @@ def witness_route(row):
 			require(not events or len(events) == 1 and events[0][0] == "parallel writer", events)
 		return [["F64X2", events[0][1] if events else 1]]
 	require(not it, it)
-	reduces = term == "sum" or term == "kernel" and op in ("sum", "dot")
+	# A one-CPU sum_if runs serially on a path without a witness hook.
+	reduces = term == "sum" or term == "kernel" and (op in ("sum", "dot") or op == "filtered" and threads > 1)
 	require(sum(k == "reduce" for k, _ in events) == int(reduces), events)
 	writer = writes(op, term) or term == "sum" and op != "dot"
 	if writer and not any("writer" in k for k, _ in events):
 		events.insert(0, ("no tiled writer", 1))
 	require(sum("writer" in k for k, _ in events) == int(writer), events)
-	return [list(e) for e in events] or [["filtered loop", 1]]
+	return [list(e) for e in events] or [["serial sum_if", 1]]
 
 
 def plan_cells():
