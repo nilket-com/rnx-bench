@@ -132,6 +132,15 @@ Optiplex has host-wide slow periods lasting tens of seconds. In the
 December 16 run at `a173bbe4`, before this gate, they covered about 29% of
 measurement time and slowed every lane, DuckDB included, by up to six times
 on compute-bound work, while the thermal throttle counters rarely moved.
+The cause, found on December 16, is external PROCHOT#. This Dell OptiPlex SFF
+7020 board asserts it when the i7-12700K draws more than about 100 to 120 W,
+for example 16 threads at the stock 190 W limits. It holds every core at
+800 MHz for about 45 seconds. The CPU's limit-reason and thermal-status MSRs
+log PROCHOT with no thermal, power-limit or current-limit event. From that
+day Optiplex holds both package limits at 100 W, and a 3-minute 16-thread
+DuckDB load then ran without a slow period. Single-thread boost is
+unchanged. versions.json records the limits and the report prints them.
+Multi-core results from earlier runs used the 190 W limits.
 
 `pace.c` runs 50,000,000 dependent integer steps on CPU 4, about 40 ms at
 full clock, and prints its final state, which replay compares with

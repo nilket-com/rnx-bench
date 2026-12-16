@@ -53,6 +53,18 @@ def fingerprints():
 		**{"scripts/"+s.name: sha(s) for s in sorted(HERE.iterdir()) if s.suffix in (".py",".sh",".c")}}
 
 
+def power_limits():
+	"""The package RAPL limits in watts. Optiplex holds 100 W because its board pulls PROCHOT# above about 100-120 W."""
+	d = Path("/sys/class/powercap/intel-rapl:0")
+	require((d / "name").read_text().strip() == "package-0", "no package RAPL domain")
+	out = {}
+	for f in sorted(d.glob("constraint_*_name")):
+		limit = int((d / f.name.replace("_name", "_power_limit_uw")).read_text())
+		out[f.read_text().strip()] = limit / 1e6
+	require({"long_term", "short_term"} <= set(out), out)
+	return out
+
+
 def startup(lane, timed):
 	row = launch(START[lane], 1, lane, timed=timed)
 	require(row["stdout"].strip() == "42" and not row["stderr"], row)
@@ -70,7 +82,7 @@ def build_all(rev):
 	require(rev in check_output(["./witness","version"]), "wrong witness revision")
 	require(all(v == "AVX2-width" for v in versions["widths"].values()), versions)
 	versions.update(rev=rev, host=socket.gethostname(), cpu=check_output(["lscpu"]),
-		kernel=os.uname().release, files=fingerprints())
+		kernel=os.uname().release, power=power_limits(), files=fingerprints())
 	write("versions.json", versions)
 
 

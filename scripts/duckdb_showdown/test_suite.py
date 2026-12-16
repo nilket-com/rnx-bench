@@ -8,7 +8,7 @@ import unittest
 import cli
 import gate
 from fixtures import RUNGS, cells, expected, expression, rune, stages
-from report import checked, headline, verify
+from report import checked, headline, power_text, verify
 from run import command, env
 from thermal import Timeline
 from suite import key, order_pairs, plan_cells, plan_check, plan_command, schedule, size_pairs, sizing, witness_route
@@ -209,6 +209,14 @@ Run Time (s): real 0.003 user 0.004102 sys 0.000127
 		for bad in (overlap, superseded):
 			with self.assertRaises(ValueError):
 				replay(bad)
+
+
+
+class PowerText(unittest.TestCase):
+	def test_recorded_and_older_runs(self):
+		self.assertEqual(power_text({"power": {"long_term": 100.0, "short_term": 100.0, "peak_power": 280.0}}),
+			"Package power limits 100 W long term and 100 W short term.")
+		self.assertEqual(power_text({}), "Package power limits were not recorded.")
 
 
 if __name__ == "__main__":

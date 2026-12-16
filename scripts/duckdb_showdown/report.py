@@ -16,6 +16,13 @@ LABEL = dict(iter="rnx iterator", today="rnx today", duckdb="DuckDB", numpy="Num
 	numexpr="NumExpr", polars="Polars", omp="C OpenMP")
 
 
+def power_text(v):
+	p = v.get("power")
+	if p is None:
+		return "Package power limits were not recorded."
+	return f"Package power limits {p['long_term']:g} W long term and {p['short_term']:g} W short term."
+
+
 def verify(row, c, p, phase, rnd=0):
 	require((row["cell"],row["passes"],row["phase"],row["round"]) == (list(c),p,phase,rnd), (c,p,phase,rnd))
 	ns = check(row)
@@ -204,7 +211,7 @@ def report(date, v,d,result,slopes,routes,start):
 	gate_report(v["gate"])
 	print("## Method\n")
 	print(f"Host {v['host']}, {next(s.split(':',1)[1].strip() for s in v['cpu'].splitlines() if s.startswith('Model name:'))}, {v['kernel']}. "
-		f"CPU 4 or logical CPUs 0–15. {v['gcc']}. Python, NumPy, NumExpr and Polars versions in that order: {v['python']}. "
+		f"CPU 4 or logical CPUs 0–15. {power_text(v)} {v['gcc']}. Python, NumPy, NumExpr and Polars versions in that order: {v['python']}. "
 		"Julia was unavailable. " + ("Omitted after sizing: "+", ".join(d["skip"])+". " if d["skip"] else "") + "\n")
 	print("""The five rungs have 1, 4, 8, 16 and 32 arithmetic operations in source, before any optimization. They are a×b, a×b + 0.5×a − b, four maps (a×b+a, v×0.5+1, v×0.75−0.25, v×0.5+2), Horner with coefficients 1 through 9 in descending degree, and four maps adding, subtracting, adding and subtracting eight captures in sequence (0.75, 1.5, 2 through 7). The last returns its input exactly. Inputs a and b are (37i mod 8)×0.5−2 and (11i mod 32)×0.5−8. The six kernels use (37i mod 64)×0.25−8 for a and the same b.
 
