@@ -63,9 +63,11 @@ Previous snapshots: [December 7](results/source-to-completion-2026-12-07.md), [N
 
 ## rnx and Scala 3
 
-[Multi-core sum and dot against Java parallel streams](results/optiplex-multicore-2026-12-16-a173bbe4.md#java-parallel-streams) uses native rnx `a173bbe4` on Optiplex. [Earlier Java comparison at `aac5501e`](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md#java-parallel-streams-on-optiplex-in-december-2026). The earlier single-CPU loop measurements follow.
+[Multi-core sum and dot against Java parallel streams](results/optiplex-multicore-2026-12-16-a173bbe4.md#java-parallel-streams) uses native rnx `a173bbe4` on Optiplex. [Earlier Java comparison at `aac5501e`](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md#java-parallel-streams-on-optiplex-in-december-2026). The single-CPU loop measurements follow.
 
-On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
+On optiplex (i7-12700K, CPU 4) at `a173bbe4`, rnx had the lower median on four of six 10M-element kernels (2.10× on filtered sum). Scala's steady-state JIT led on sum (1.07×) and dot (1.05×). With 4 CPUs, the JIT also passed single-CPU rnx on axpy and fused. On every 100M workload that fills with `Array::filled`, rnx beat `scala run` warm (2.47×–4.49×) and prebuilt `java -jar` (1.89×–2.95×). The boxed `Vec` control took 14.1× longer than `scala run` warm: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-16-a173bbe4.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-16-a173bbe4.png).
+
+Earlier results: on strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
 
 ## SIMD crumble
 
