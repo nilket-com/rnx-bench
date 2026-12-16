@@ -15,11 +15,11 @@ At 100M rows with CPUs 0–15 available, rnx `972ed017` computed and summed `a×
 
 ## Multi-core array operations
 
-![Optiplex native rnx, Python libraries, C and Java parallel streams at 10M and 100M rows](results/optiplex-multicore-2026-12-14-41245327.png)
+![Optiplex native rnx, Python libraries, C and Java parallel streams at 10M and 100M rows](results/optiplex-multicore-2026-12-16-a173bbe4.png)
 
-On Optiplex at `41245327`, native rnx used up to eight threads. At 100M rows, the speedup over rnx pinned to CPU 4 was 2.82× for `x.sum()` and 2.20× for `x.dot(y)`. For writes it was 2.01× for `AXPY` and 2.37× for `Fused`. With one full scan per entry, the count speedup was 2.93× for `x[j] < t` and 2.20× for `x[j] < y[j]`. Both CPU configurations use AVX2 for comparison counts. All rows match at 100M and half match at 10M. The last two rows show nested scans separately because they can reuse cached slices.
+On Optiplex at `a173bbe4`, native rnx used up to eight threads and had the lowest median in all six 100M columns, ahead of C OpenMP in each: 0.117 against 0.119 ns per element for `x.sum()`, 0.349 against 0.356 for `AXPY` and 0.354 against 0.385 for `Fused`. At 10M it led both writers, while C OpenMP led `x.sum()` and both counts and NumPy led `x.dot(y)`. At 100M rows, the speedup over rnx pinned to CPU 4 was 2.81× for `x.sum()` and 2.20× for `x.dot(y)`. For writes it was 2.01× for `AXPY` and 2.37× for `Fused`. With one full scan per entry, the count speedup was 2.92× for `x[j] < t` and 2.19× for `x[j] < y[j]`. Both CPU configurations use AVX2 for comparison counts. All rows match at 100M and half match at 10M. The last two rows show nested scans separately because they can reuse cached slices.
 
-[Full tables and method](results/optiplex-multicore-2026-12-14-41245327.md) · [Reproduce](scripts/simd_crumble/many/README.md) · [Previous multi-core report at `aac5501e`](results/optiplex-multicore-2026-12-14-aac5501e.md) · Earlier sum and dot at `d7442315` on [Strix](results/multicore-2026-12-13-d7442315.md) and [Optiplex](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
+[Full tables and method](results/optiplex-multicore-2026-12-16-a173bbe4.md) · [Reproduce](scripts/simd_crumble/many/README.md) · Previous multi-core reports at [`41245327`](results/optiplex-multicore-2026-12-14-41245327.md) and [`aac5501e`](results/optiplex-multicore-2026-12-14-aac5501e.md) · Earlier sum and dot at `d7442315` on [Strix](results/multicore-2026-12-13-d7442315.md) and [Optiplex](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
 
 ## Current cross-runtime matrix
 
@@ -63,7 +63,7 @@ Previous snapshots: [December 7](results/source-to-completion-2026-12-07.md), [N
 
 ## rnx and Scala 3
 
-[Multi-core sum and dot against Java parallel streams](results/optiplex-multicore-2026-12-14-41245327.md#java-parallel-streams) uses native rnx `41245327` on Optiplex. [Earlier Java comparison at `aac5501e`](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md#java-parallel-streams-on-optiplex-in-december-2026). The earlier single-CPU loop measurements follow.
+[Multi-core sum and dot against Java parallel streams](results/optiplex-multicore-2026-12-16-a173bbe4.md#java-parallel-streams) uses native rnx `a173bbe4` on Optiplex. [Earlier Java comparison at `aac5501e`](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md#java-parallel-streams-on-optiplex-in-december-2026). The earlier single-CPU loop measurements follow.
 
 On strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
 
