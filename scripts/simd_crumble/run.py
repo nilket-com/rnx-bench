@@ -556,7 +556,7 @@ def render(r: dict) -> str:
 		"",
 		f"Values are **ns per element**, the median over rounds of the slope between two pass counts k and 4k in the same round, with k sized per cell by a pilot and refined until one measured window differs by at least max({r['target_ns'] / 1e9:g} s, setup) under the {MAX_RUN_NS / 1e9:g} s per-process cap (startup, imports and input construction cancel; at small sizes the per-call cost of a library stays in). Lower is faster. Every timed count, total or checksum equals scalar C's at the same pass count.",
 		"",
-		"At 10,000,000 elements strix's hardware prefetcher is bimodal from run to run (`results/simd-crumble-10m-variance-2026-12-06.md`), so 10M cells carry more round-to-round spread than smaller sizes, and windows are sized to at least each cell's setup time to keep that spread from being amplified.",
+		"Windows are sized to at least each cell's setup time so that round-to-round spread is not amplified (see `results/simd-crumble-10m-variance-2026-12-06.md` for the bimodal 10M case on strix).",
 		"",
 	]
 	for n in r["sizes"]:

@@ -98,7 +98,7 @@ class WindowSizingTest(unittest.TestCase):
 			"full_output_parity": {},
 		}
 		md = run.render(r)
-		self.assertIn("10,000,000 elements strix's hardware prefetcher is bimodal", md)
+		self.assertIn("bimodal 10M case on strix", md)
 		self.assertIn("simd-crumble-10m-variance-2026-12-06.md", md)
 		self.assertIn("max(0.6 s, setup)", md)
 		self.assertNotIn("pauses", md)
@@ -114,7 +114,7 @@ class WindowSizingTest(unittest.TestCase):
 			"c_scratch_bytes": {},
 		}
 		pmd = pipeline_run.render(pr)
-		self.assertIn("10,000,000 rows strix's hardware prefetcher is bimodal", pmd)
+		self.assertIn("bimodal 10M case on strix", pmd)
 		self.assertIn("simd-crumble-10m-variance-2026-12-06.md", pmd)
 		self.assertIn("max(0.6 s, setup)", pmd)
 		self.assertNotIn("pauses", pmd)
