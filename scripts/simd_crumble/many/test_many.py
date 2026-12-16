@@ -58,6 +58,17 @@ class TableTests(unittest.TestCase):
 				s.participation(bad,'rnx','axpy',65536,1)
 		with self.assertRaises(ValueError):
 			s.participation('RED 65536 true 2 [1,1]','rnx','sum',65536,1)
+		n = 10_000_000
+		fill = f'WRITE {n} [80,80,80,80,80,80,80,51]\n'
+		red = f'RED {n} false 306 [40,40,40,40,40,40,40,26]\n'
+		write = f'WRITE {n} [77,76,76,76,76,76,77,77]\n'
+		self.assertEqual(s.participation(fill+red*2,'rnx','sum',n,2),[8]*2)
+		self.assertEqual(s.participation(fill+write,'rnx','axpy',n,1),[8])
+		self.assertEqual(s.participation(red.replace('306 [40,40,40,40,40,40,40,26]','1 [1,0,0,0,0,0,0,0]')*2,'one','sum',n,2),[1]*2)
+		for bad in (red*2, fill+red, fill.replace('[80,','[0,')+red*2, fill.replace(',51]',',52]')+red*2,
+			f'WRITE {n} [611,0,0,0,0,0,0,0]\n'+red*2):
+			with self.assertRaises(ValueError):
+				s.participation(bad,'rnx','sum',n,2)
 
 if __name__=='__main__':
 	unittest.main()

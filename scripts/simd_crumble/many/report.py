@@ -110,7 +110,7 @@ def report():
 			require(sha(name)==digest,name)
 	data = a|b|c
 	active = wa|wb|wc
-	print('# Multi-core array operations on Optiplex · rnx `41245327`\n')
+	print(f'# Multi-core array operations on Optiplex · rnx `{s.REV[:8]}`\n')
 	print('Median nanoseconds per element over seven rounds. Lower is faster. Spread is the largest round slope divided by the smallest, minus one. The two k values give the short pass counts in column order.\n')
 	print('The i7-12700K had eight performance cores online with two logical CPUs each. Single-CPU rows use CPU 4. All others share CPUs 0–15. Native rnx uses at most eight participants including the caller. Python libraries and OpenMP use their default thread counts, which can be below 16.\n')
 	for heading,ops in PANELS:

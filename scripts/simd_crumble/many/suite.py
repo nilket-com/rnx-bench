@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import multicore as old
 
-REV = '41245327a25f7d91455299b529f2aa221b45ddbd'
+REV = 'a173bbe4af0a9142908c7b6c391bed1214800d1c'
 PYTHON = Path.home()/'work/rnx-bench/.venv/bin/python'
 JAVA = Path.home()/'.cache/coursier/arc/https/github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%252B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz/jdk-25.0.5.1+2/bin/java'
 JVM = ['-Xms3g','-Xmx4g','-Djava.util.concurrent.ForkJoinPool.common.parallelism=15']
@@ -25,6 +25,8 @@ COUNT = ('scalar','pair')
 LANES = ['rnx','one','numpy','pyarrow','polars','omp','simd']
 SCAN_LANES = ['entry','cpu4',*LANES]
 MASK = list(range(16))
+# rnx runs its modular fill on the shared scheduler from this length.
+PARALLEL_ROWS = 1_000_000
 ROUNDS = 7
 SEED = 445
 
@@ -133,6 +135,14 @@ def participation(stderr,lane,op,n,p):
 			require(scan==f'AVX2 {passes} {n*passes} {units}',scan)
 			active.extend([a]*passes)
 		return active
+	if not one and n >= PARALLEL_ROWS:
+		# Each program fills its inputs in one loop first. On more than one CPU that
+		# loop runs as ADR 0449's parallel modular fill and reports through the writer hook.
+		fill = lines[0] if lines else ''
+		require(fill.startswith(f'WRITE {n} '),lines[:2])
+		jobs = json.loads(fill[fill.index('['):])
+		require(sum(jobs)==math.ceil(n/16384) and jobs[0]>0 and 2<=sum(j>0 for j in jobs)<=8,fill)
+		lines = lines[1:]
 	require(len(lines)==p,(op,len(lines),p,lines[:2]))
 	active = []
 	for line in lines:
