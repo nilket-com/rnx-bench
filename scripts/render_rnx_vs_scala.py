@@ -243,8 +243,14 @@ def main(report: Path, out: Path) -> None:
 
 	rnx_tp_wins = [r for r in tp if r["rnx"] < r["scala"]]
 	scala_tp_wins = [r for r in tp if r["scala"] < r["rnx"]]
-	best_rnx_tp = max(tp, key=lambda r: r["scala"] / r["rnx"])
-	best_scala_tp = max(tp, key=lambda r: r["rnx"] / r["scala"])
+	# The report computes each factor from unrounded medians; the rounded table cells can disagree in the last digit.
+	best = []
+	if rnx_tp_wins:
+		r = max(rnx_tp_wins, key=lambda r: num(r["factor"].rstrip("×")))
+		best.append(f"rnx best: {r['label']} {r['factor']}")
+	if scala_tp_wins:
+		r = max(scala_tp_wins, key=lambda r: num(r["factor"].rstrip("×")))
+		best.append(f"Scala best: {r['label']} {r['factor']}")
 	if len(rnx_tp_wins) == len(tp):
 		tp_big = f"rnx wins {len(tp)}/{len(tp)} kernels"
 		tp_col = ACCENT
@@ -258,18 +264,16 @@ def main(report: Path, out: Path) -> None:
 		tp_col,
 		tp_big,
 		"10M f64 steady-state kernel throughput",
-		f"rnx best: {best_rnx_tp['label']} {best_rnx_tp['scala'] / best_rnx_tp['rnx']:.2f}×  ·  Scala best: {best_scala_tp['label']} {best_scala_tp['rnx'] / best_scala_tp['scala']:.2f}×",
+		"  ·  ".join(best),
 	)
 
 	b100 = next(r for r in heavy if r["label"] == "100M build only")
 	build_ratio = b100["rnx"] / b100["warm"]
-	native_fill = build_ratio < 1.0
-	dot100 = next((r for r in heavy if r["label"] == "100M dot"), None)
-	native_two_fill = native_fill and dot100 is not None and dot100["rnx"] < dot100["warm"]
+	rnx_build_faster = build_ratio < 1.0
 	tile3 = (
-		ACCENT if native_fill else SCALA_WARM,
-		f"rnx {fmt_x(1.0 / build_ratio)} faster build" if native_fill else f"Scala {fmt_x(build_ratio)} faster build",
-		"100M f64 array construction" if native_fill else "100M f64 array construction gap",
+		ACCENT if rnx_build_faster else SCALA_WARM,
+		f"rnx {fmt_x(1.0 / build_ratio)} faster build" if rnx_build_faster else f"Scala {fmt_x(build_ratio)} faster build",
+		"100M f64 array construction" if rnx_build_faster else "100M f64 array construction gap",
 		f"build only: {fmt_compact(b100['rnx'])} rnx ({'Array::filled' if any(r['label'] == '100M build via Vec' for r in heavy) else 'boxed Vec'}) vs {fmt_compact(b100['warm'])} scala warm",
 	)
 
@@ -513,6 +517,20 @@ def main(report: Path, out: Path) -> None:
 	wh = [sens_e2e[r["label"]]["warm_1"] / sens_e2e[r["label"]]["warm_4"] for r in heavy]
 	cl = [sens_e2e[r["label"]]["cold_1"] / sens_e2e[r["label"]]["cold_4"] for r in light]
 	tp_s = [sens_tp[r["label"]]["jit_1"] / sens_tp[r["label"]]["jit_4"] for r in tp]
+	tp_flips = [r["label"] for r in tp if (r["rnx"] < r["scala"]) != (r["rnx"] < sens_tp[r["label"]]["jit_4"])]
+	e2e_flips = [
+		r["label"]
+		for r in light + heavy
+		for lane in ("warm", "cold")
+		if (r["rnx"] < r[lane]) != (r["rnx"] < sens_e2e[r["label"]][f"{lane}_4"])
+	]
+	if e2e_flips:
+		sys.exit(f"an end-to-end winner flips on 4 CPUs; the card has no line for it: {e2e_flips}")
+	flip_note = f"4-CPU JIT beats rnx on {', '.join(tp_flips)}" if tp_flips else "1-CPU pinning does not flip the outcome"
+	slope_line = f"  steady-state JIT 10M slopes: {min(tp_s):.2f}–{max(tp_s):.2f}×  ({flip_note})"
+	# The card fits 96 monospace characters at this size.
+	if len(slope_line) > 96:
+		sys.exit(f"the sensitivity line overflows the card: {slope_line!r}")
 	sum100 = next(r for r in heavy if r["label"] == "100M sum")
 	build_pct = 100.0 * b100["rnx"] / sum100["rnx"]
 
@@ -528,11 +546,8 @@ def main(report: Path, out: Path) -> None:
 		L2 + 16,
 		card_y + 62,
 		(
-			f"  At rnx {d['rnx_rev']}, one- and two-array fill loops run natively, dot/axpy/fused inputs included."
-			if native_two_fill
-			else f"  At rnx {d['rnx_rev']}, a one-array fill loop runs natively; dot/axpy/fused fill two arrays, still interpreted."
-			if native_fill
-			else f"  At rnx {d['rnx_rev']}, the fill loop (Array::filled, then x[i] = …) still runs interpreted."
+			# Timing alone does not show which route a loop took, so the card names none.
+			f"  At rnx {d['rnx_rev']}, each input is Array::filled(n, 0.0), then x[i] = …, as Scala fills new Array[Double]."
 			if any(r["label"] == "100M build via Vec" for r in heavy)
 			else f"  At rnx {d['rnx_rev']}, std::num::Array has no packed constructor; inputs fill a boxed Vec first."
 		),
@@ -557,7 +572,7 @@ def main(report: Path, out: Path) -> None:
 	text(
 		L2 + 16,
 		card_y + 122,
-		f"  steady-state JIT 10M slopes: {min(tp_s):.2f}–{max(tp_s):.2f}×  (1-CPU pinning does not flip the outcome)",
+		slope_line,
 		8.8,
 		INK,
 		family=MONO,
