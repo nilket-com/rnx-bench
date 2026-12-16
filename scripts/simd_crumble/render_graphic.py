@@ -56,7 +56,7 @@ PIPELINE_ROWS = {
 	"pandas": "pandas",
 	"numpy": "numpy",
 	"python": "Python",
-	"rnx fused": "rnx fused (native)",
+	"rnx fused": "rnx fused",
 }
 
 
@@ -127,9 +127,12 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	carried = re.search(r"^## Primitive group · rnx `([0-9a-f]{8})` · unchanged from ([0-9-]+)", md, re.M)
 	archive = f"Unchanged from {prior[1]}" if prior else ""
 	prow = pipeline_at(md)
-	rows = PIPELINE_ROWS
-	if carried:
-		rows = {**rows, "C SIMD crumb128": "C, 128-row crumbs", "polars-eager": "polars eager"}
+	# Draw every crumb size the star could fall on, so the fastest drawn row is the fastest reported row.
+	rows = {**PIPELINE_ROWS, "C SIMD crumb128": "C, 128-row crumbs", "polars-eager": "polars eager"}
+	# A report names native routes only from a native-entry witness; without one the graphic claims none.
+	witnessed = "from an instrumented native-entry witness" in md
+	if witnessed:
+		rows["rnx fused"] = "rnx fused (native)"
 	pipeline = sorted(((rows[k], prow[k], k.startswith("rnx")) for k in rows), key=lambda t: t[1])
 
 	W, H = 1040, 1640
@@ -188,10 +191,12 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 			middle = ("no change", f"rnx kernels since {commit_of(pmd)}", f"largest: {what}, {fmt(before)} → {fmt(after)}")
 		else:
 			middle = (f"{gain:.1f}× faster" if gain < 10 else f"{gain:.0f}× faster", f"{what} since {commit_of(pmd)}", f"{fmt(before)} → {fmt(after)} {unit}  ·  numpy {fmt(numpy_v)}")
+	elif axpy <= npaxpy:
+		middle = (f"{npaxpy / axpy:.1f}×", "rnx AXPY over numpy", f"{fmt(axpy)} vs {fmt(npaxpy)} ns  ·  {PRIMITIVE_SHORT} elements")
 	else:
-		middle = (f"{axpy / npaxpy:.0f}×", "AXPY gap to numpy", "rnx array writes still interpreted")
+		middle = (f"{axpy / npaxpy:.1f}×", "AXPY gap to numpy", f"{fmt(axpy)} vs {fmt(npaxpy)} ns  ·  {PRIMITIVE_SHORT} elements")
 	tiles = [
-		(f"{dot:.2f} ns", "rnx dot product, native", f"{dot / cdot:.1f}× scalar C  ·  {PRIMITIVE_SHORT} elements"),
+		(f"{dot:.2f} ns", "rnx dot product, native" if witnessed else "rnx dot product", f"{dot / cdot:.1f}× scalar C  ·  {PRIMITIVE_SHORT} elements"),
 		middle,
 		(f"{crumb['C, 1,024-row crumbs']:.2f} ns", "1,024-row crumbs, C", archive or f"vs {crumb['C, fused loop']:.2f} fused  ·  10M rows, 50% kept"),
 	]
@@ -248,7 +253,9 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	for j, (r, c) in enumerate(zip(cache["rnx"], cache["C scalar"])):
 		text(L + name_w + j * cw + 12, tb + 26, f"{r / c:.1f}×", 12, INK, family=MONO, weight="bold")
 	tb += 40
-	note = "This refresh covers primitive kernels only." if prior else ROUTES
+	# Draw ROUTES only for a report whose rnx rows carry a native-entry witness.
+	unwitnessed = "No native-entry witness was collected at this commit."
+	note = "This refresh covers primitive kernels only." if prior else ROUTES if witnessed else unwitnessed
 	if carried:
 		note = f"Primitive kernels unchanged from {carried[2]} at {carried[1]}. Only the pipeline was measured at {commit}."
 	text(L, tb + 22, note, 10.5, MUTED)
@@ -264,6 +271,8 @@ def main(report: Path, out: Path, previous: Path | None = None) -> None:
 	bh = 30
 	y = top + 22
 	fastest = min(v for _, v, _ in pipeline)
+	if fastest != min(prow.values()):
+		sys.exit(f"the fastest reported pipeline row is not drawn: {min(prow, key=prow.get)}")
 	for name, v, is_rnx in pipeline:
 		win = v == fastest
 		if win:
