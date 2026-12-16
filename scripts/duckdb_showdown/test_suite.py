@@ -88,12 +88,14 @@ Run Time (s): real 0.003 user 0.004102 sys 0.000127
 	def test_witness(self):
 		def route(stderr, lane="iter", terminal="sum"):
 			return witness_route(dict(cell=(lane,"four",terminal,10000000,16),stderr=stderr))
+		fill = "WRITE 10000000 [4, 4]\n"
 		it = "ITER 10000000 false\n"
 		red = "RED 10000000 true [1, 2, 0]"
-		self.assertEqual(route(it+red),[["F64X2",2]])
-		self.assertEqual(route("ITER 10000000 true\nWRITE 10000000 [3, 5]",terminal="collect"),[["F64X2",2]])
-		self.assertEqual(route("RED 10000000 false [1]","today"),[["no tiled writer",1],["reduce",1]])
-		for bad in (red,it,it+it+red,it+red.replace("true","false"),it+red.replace("1, 2","0, 1")):
+		self.assertEqual(route(fill+it+red),[["F64X2",2]])
+		self.assertEqual(route(fill+"ITER 10000000 true\nWRITE 10000000 [3, 5]",terminal="collect"),[["F64X2",2]])
+		self.assertEqual(route(fill+"RED 10000000 false [1]","today"),[["no tiled writer",1],["reduce",1]])
+		self.assertEqual(witness_route(dict(cell=("iter","four","sum",10000000,1),stderr=it+"RED 10000000 true [1]")),[["F64X2",1]])
+		for bad in (it+red,fill+red,fill+it,fill+it+it+red,fill+it+red.replace("true","false"),fill+it+red.replace("1, 2","0, 1")):
 			with self.assertRaises(ValueError):
 				route(bad)
 

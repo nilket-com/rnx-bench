@@ -19,6 +19,8 @@ SEED = 448
 ROUNDS = 3
 BUDGET = 9900
 SIZES = (10_000_000, 100_000_000)
+# rnx runs certified writers and its modular fill on the shared scheduler from this length.
+PARALLEL_ROWS = 1_000_000
 START = {"today": ["./rnx", "--color=never", "run", "--native=on", "src/light.rn"],
 	"duckdb": [*cli.ARGS, "SELECT 42;"]}
 
@@ -101,6 +103,11 @@ def witness_route(row):
 			_, length, live, end = line.split()
 			require(int(length) == int(end) == n and live in ("true", "false"), line)
 			events.append(("live writer" if live == "true" else "staged writer", 1))
+	if threads > 1 and n >= PARALLEL_ROWS:
+		# The input fill comes first. With more than one CPU it runs as
+		# ADR 0449's parallel modular fill, which reports through the same hook.
+		require(events and events[0][0] == "parallel writer", events)
+		events = events[1:]
 	it = [line for line in log if line.startswith("ITER ")]
 	if lane == "iter":
 		require(it == [f"ITER {n} {str(term == 'collect').lower()}"], (row["cell"], log[:10]))

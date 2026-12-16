@@ -32,7 +32,10 @@ report the counts. These checks describe plans, not CPU instruction counts.
 * rnx today uses one while writer into a freshly filled output, followed by
   array sum for reductions. Dot sum calls the existing dot method directly.
   The witness reports writer admission and participants on each route. A
-  refused writer stays in the comparison.
+  refused writer stays in the comparison. Each program fills its
+  inputs first. From 1,000,000 rows on more than one CPU that fill
+  runs as ADR 0449's parallel modular fill; the witness requires
+  it as the first event and leaves it out of the route.
 * DuckDB uses its in-memory CLI with native DOUBLE columns, aggregate queries
   and materialized tables for writers. Forcing uncompressed storage removes a
   shortcut on these low-cardinality data. Every segment is checked through
