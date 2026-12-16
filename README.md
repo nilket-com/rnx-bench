@@ -69,6 +69,15 @@ On optiplex (i7-12700K, CPU 4) at `a173bbe4`, rnx had the lower median on four o
 
 Earlier results: on strix at `ae5e5175`, rnx had the lower median on five of six 10M-element kernels. Scala led on sum. The [full comparison](results/rnx-vs-scala-2026-12-12-ae5e5175.md) and [graphic](results/rnx-vs-scala-2026-12-12-ae5e5175.png) also cover startup and 100M-element input construction. On optiplex (i7-12700K, CPU 4) at `d7442315`, rnx led four of six 10M loops (2.10× on filtered sum) and beat both `scala run` warm (1.62×–2.29×) and prebuilt `java -jar` (1.23×–1.76×) on every 100M native workload: [optiplex comparison](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.md) · [graphic](results/optiplex-rnx-vs-scala-2026-12-13-d7442315.png).
 
+## rnx and Julia
+
+On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Julia 1.13.5, in two Julia styles: Base one-liners and tuned `@inbounds @simd` loops split across threads.
+- With 16 CPUs, rnx beat Julia Base by 1.67–8.16× on sum, filtered sum, AXPY and fused. Julia Base runs those on one thread; dot (through OpenBLAS) and cumsum were even.
+- Against tuned Julia with 16 CPUs, results were even on sum, dot, AXPY and fused, and rnx led filtered sum at 100M by 1.06×. Tuned Julia led cumsum by 1.90–1.93× with a parallel scan, where rnx runs one participant.
+- On CPU 4 alone, Julia led 12 of 24 cells: AXPY by 1.19–1.22×, the rest by at most 1.12×. rnx led 3, Julia Base's filtered sum by 2.13–2.25× and its cumsum at 10M by 1.04×. Nine were even.
+
+rnx runs the same program on 1 and 16 CPUs, with no threading code, and its reductions give the same bits on either: [rnx vs Julia](results/optiplex-rnx-vs-julia-2026-12-16-71a663ae.md) · [graphic](results/optiplex-rnx-vs-julia-2026-12-16-71a663ae.png).
+
 ## SIMD crumble
 
 Kernel medians in ns per element at 10M elements on Optiplex CPU 4, rnx `a173bbe4`, December 16. Lower is faster. Polars and PyArrow may reuse cached counts. Earlier SIMD crumble reports ran on strix, so a difference from them mixes host and engine changes.
