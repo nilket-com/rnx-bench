@@ -21,7 +21,7 @@ On Optiplex at `a173bbe4`, native rnx used up to eight threads and had the lowes
 
 [Full tables and method](results/optiplex-multicore-2026-12-16-a173bbe4.md) · [Reproduce](scripts/simd_crumble/many/README.md) · Previous multi-core reports at [`41245327`](results/optiplex-multicore-2026-12-14-41245327.md) and [`aac5501e`](results/optiplex-multicore-2026-12-14-aac5501e.md) · Earlier sum and dot at `d7442315` on [Strix](results/multicore-2026-12-13-d7442315.md) and [Optiplex](results/optiplex-multicore-2026-12-13-d7442315.md) · [Optiplex bandwidth probe](results/optiplex-bandwidth-2026-12-13.md)
 
-## Current cross-runtime matrix
+## Cross-runtime matrix on strix, December 12
 
 ![Rnx and 11 other runtime configurations on strix. rnx beat Python on 10 of 11 workloads and led 1M Boolean append.](results/source-to-completion-2026-12-12.png)
 
