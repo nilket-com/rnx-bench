@@ -84,9 +84,12 @@ On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Go 1.27.5, ov
 - A web handler stuck in a loop answered each of three visitors with an error 500 in 8–16 ms and left no core busy. Go's handlers kept three cores busy after the visitors gave up.
 - Editing a line and running again took 5.3 ms against `go run`'s 53.7 ms. A 1 s process limit returned after 1.0 s and ended the background job (Go: 12.25 s), and a silent server was given up at 30 s (Go: still waiting at 90 s). JSON kept 9007199254740993 exact, `i64` overflow stopped with an error, and rename refused to replace an existing file; Go rounded, wrapped and replaced.
 - `x.sum()` over 100M f64 values took 32.7 ms on one CPU and 11.7 ms on 16, with the same total every time, 0.00001 from exact. Go's plain loop took 50.3–50.8 ms and was 1.6 off. One goroutine per chunk matched rnx on 16 CPUs (11.6 ms), but its total changed with the number of goroutines.
+- A degree-8 polynomial summed over 100M f64 values, `x.iter().map(p).sum()` with 15 operations per value, took 69.3 ms on one CPU and 11.5 ms on 16: 2.06×, 2.15× and 1.70× faster than Go's fastest version on 1, 4 and 16 CPUs. On 16 CPUs rnx read at the 70 GB/s memory limit while Go's goroutines were still computing, and rnx was 0.0000008 from the exact total against Go's 0.0005–0.016.
 - Go led a 200M-step integer loop, 0.622 s to 0.651 s, which rnx runs only with `--budget`.
 
 [rnx vs Go](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.md) · [graphic](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.png), from a run whose `results.json` has SHA-256 886b93b5.
+
+[Polynomial](results/optiplex-rnx-vs-go-poly-2026-12-17-71a663ae.md) · [graphic](results/optiplex-rnx-vs-go-poly-2026-12-17-71a663ae.png), from a run whose `results.json` has SHA-256 d829abbe.
 
 ## SIMD crumble
 
