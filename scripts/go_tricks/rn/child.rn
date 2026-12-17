@@ -1,0 +1,5 @@
+pub fn main(args) {
+	let start = time::monotonic_ms();
+	let r = process::run("sh", ["-c", "sleep 12.25 & echo started; wait"], #{ timeout_ms: 1000 })?;
+	println!("{:?} timed_out={} after {} ms", r.stdout, r.timed_out, time::monotonic_ms() - start);
+}

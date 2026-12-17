@@ -1,0 +1,4 @@
+pub fn main(args) {
+	let v = json::parse("{\"id\": 9007199254740993}")?;
+	println!("{}", json::stringify(v)?);
+}

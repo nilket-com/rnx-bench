@@ -1,0 +1,6 @@
+pub fn main(args) {
+	fs::write("draft.txt", "new")?;
+	fs::write("final.txt", "the only copy")?;
+	let r = fs::rename("draft.txt", "final.txt");
+	println!("{:?} final={:?}", r, fs::read("final.txt")?);
+}

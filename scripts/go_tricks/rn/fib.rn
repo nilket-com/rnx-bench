@@ -1,0 +1,9 @@
+pub fn main(args) {
+	let a = 1;
+	let i = 0;
+	while i < 200000000 {
+		a = (a * 31 + i) % 1000003;
+		i += 1;
+	}
+	println!("{}", a);
+}

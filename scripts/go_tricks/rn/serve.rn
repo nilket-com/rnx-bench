@@ -1,0 +1,3 @@
+pub fn routes() { [("GET", "/ok", "ok"), ("GET", "/spin", "spin")] }
+pub fn ok(request) { web::text(200, "fine\n") }
+pub fn spin(request) { let n = 0; loop { n += 1; } }
