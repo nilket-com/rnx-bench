@@ -78,6 +78,16 @@ On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Julia 1.13.5,
 
 rnx runs the same program on 1 and 16 CPUs, with no threading code, and its reductions give the same bits on either: [rnx vs Julia](results/optiplex-rnx-vs-julia-2026-12-16-71a663ae.md) · [graphic](results/optiplex-rnx-vs-julia-2026-12-16-71a663ae.png).
 
+## rnx and Go
+
+On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Go 1.27.5, over eight small jobs where the two languages' defaults differ ([harness](scripts/go_tricks/README.md)):
+- A web handler stuck in a loop answered each of three visitors with an error 500 in 8–16 ms and left no core busy. Go's handlers kept three cores busy after the visitors gave up.
+- Editing a line and running again took 5.3 ms against `go run`'s 53.7 ms. A 1 s process limit returned after 1.0 s and ended the background job (Go: 12.25 s), and a silent server was given up at 30 s (Go: still waiting at 90 s). JSON kept 9007199254740993 exact, `i64` overflow stopped with an error, and rename refused to replace an existing file; Go rounded, wrapped and replaced.
+- `x.sum()` over 100M f64 values took 32.7 ms on one CPU and 11.7 ms on 16, with the same total every time, 0.00001 from exact. Go's plain loop took 50.3–50.8 ms and was 1.6 off. One goroutine per chunk matched rnx on 16 CPUs (11.6 ms), but its total changed with the number of goroutines.
+- Go led a 200M-step integer loop, 0.622 s to 0.651 s, which rnx runs only with `--budget`.
+
+[rnx vs Go](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.md), from a run whose `results.json` has SHA-256 886b93b5.
+
 ## SIMD crumble
 
 Kernel medians in ns per element at 10M elements on Optiplex CPU 4, rnx `a173bbe4`, December 16. Lower is faster. Polars and PyArrow may reuse cached counts. Earlier SIMD crumble reports ran on strix, so a difference from them mixes host and engine changes.
