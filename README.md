@@ -86,7 +86,7 @@ On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Go 1.27.5, ov
 - `x.sum()` over 100M f64 values took 32.7 ms on one CPU and 11.7 ms on 16, with the same total every time, 0.00001 from exact. Go's plain loop took 50.3–50.8 ms and was 1.6 off. One goroutine per chunk matched rnx on 16 CPUs (11.6 ms), but its total changed with the number of goroutines.
 - Go led a 200M-step integer loop, 0.622 s to 0.651 s, which rnx runs only with `--budget`.
 
-[rnx vs Go](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.md), from a run whose `results.json` has SHA-256 886b93b5.
+[rnx vs Go](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.md) · [graphic](results/optiplex-rnx-vs-go-2026-12-17-71a663ae.png), from a run whose `results.json` has SHA-256 886b93b5.
 
 ## SIMD crumble
 

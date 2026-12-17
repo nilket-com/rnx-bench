@@ -38,3 +38,14 @@ It uses ports 3911, 3912 and 3920 on 127.0.0.1. Builds, caches, scratch files
 and `results.json` stay in the run directory; Go's caches too
 (`GOCACHE`, `GOPATH`, `GOTOOLCHAIN=local`, `GOENV=off`).
 `report.py` checks every outcome it reports and stops if one differs.
+
+## Graphic
+
+[`poster.py`](poster.py) fills [`poster.html`](poster.html) with the run's
+numbers, checks the outcomes it shows, renders the page with
+`chrome-headless-shell` (Playwright's build works) and crops the image to the
+content. The page loads its fonts from Google Fonts.
+
+```sh
+python3 -B "$h/poster.py" . figure.png --chrome "$chrome_headless_shell"
+```

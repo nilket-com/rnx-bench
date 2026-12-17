@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eight rnx magic tricks, next to Go</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&amp;family=IBM+Plex+Mono:wght@400;600&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<style>
+body{margin:0;background:#11142A}
+h1,h2,h3,p,pre{margin:0}
+h1,h2,h3{font-family:Anton,Impact,sans-serif;font-weight:400}
+pre,code{font-family:'IBM Plex Mono',monospace}
+pre{white-space:pre-wrap}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;width:100%;font-size:17px}
+.t th,.t td{padding:7px 10px;text-align:left;border-bottom:1px solid #2A3163}
+.t tbody tr:last-child th,.t tbody tr:last-child td{border-bottom:none}
+.mono{font-family:'IBM Plex Mono',monospace}
+</style>
+</head>
+<body>
+<div style="width: 1600px; box-sizing: border-box; padding: 64px 72px; display: flex; flex-direction: column; gap: 40px; background: #11142A; color: #F4F5FB; font-family: 'IBM Plex Sans', sans-serif; font-size: 19px; line-height: 1.45; position: relative; overflow: hidden">
+
+<svg aria-hidden="true" width="620" height="440" viewBox="0 0 620 440" style="position: absolute; right: 0; top: 0">
+<polygon points="430,0 520,0 600,390 190,390" fill="#1D2347"></polygon>
+<ellipse cx="395" cy="390" rx="205" ry="26" fill="#2A3163"></ellipse>
+<path d="M395 128 C350 70 280 80 280 128 C280 176 350 186 395 128 C440 70 510 80 510 128 C510 176 440 186 395 128 Z" fill="none" stroke="#8FD3F0" stroke-width="16"></path>
+<path d="M300 232 L490 232 L474 372 L316 372 Z" fill="#0B0D1C" stroke="#F4F5FB" stroke-width="5"></path>
+<path d="M312 334 L478 334 L474 370 L316 370 Z" fill="#FFD23F"></path>
+<ellipse cx="395" cy="232" rx="96" ry="17" fill="#0B0D1C" stroke="#F4F5FB" stroke-width="5"></ellipse>
+<ellipse cx="395" cy="376" rx="152" ry="17" fill="#0B0D1C" stroke="#F4F5FB" stroke-width="5"></ellipse>
+<path d="M214 250 L256 206 M204 196 L212 176 M540 214 L572 178 M556 262 L584 256" stroke="#FFD23F" stroke-width="7" stroke-linecap="round" fill="none"></path>
+</svg>
+
+<div style="display: flex; flex-direction: column; gap: 20px; width: 900px; min-height: 300px; justify-content: center; position: relative">
+<h1 style="font-size: 112px; line-height: 1.04; text-transform: uppercase">Eight <span style="color: #FFD23F">rnx</span> magic tricks</h1>
+<p style="font-size: 25px; color: #C9CEE6; max-width: 820px">The same small job in rnx and in <span style="color: #8FD3F0; font-weight: 600">Go</span>, on one machine, on default settings unless a card says otherwise. Every result below is from a real run.</p>
+</div>
+
+<section style="background: #FFD23F; color: #11142A; border-radius: 20px; padding: 36px 40px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 44px; position: relative">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="font-size: 58px; line-height: 1.08">1. The endless loop disappears</h2>
+<p style="font-size: 21px">A web page’s code gets stuck in a loop. Three visitors open it, each willing to wait 3 seconds.</p>
+<pre style="font-size: 17px; line-height: 1.5; background: #11142A; color: #F4F5FB; border-radius: 10px; padding: 14px 18px">pub fn spin(request) {
+    let n = 0;
+    loop { n += 1; }
+}</pre>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+<div style="background: #11142A; color: #F4F5FB; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<h3 style="font-size: 30px; color: #8FD3F0">Go</h3>
+<div style="display: flex; gap: 10px" role="img" aria-label="Three processor cores, all fully busy">
+<div style="width: 64px; height: 64px; border-radius: 8px; background: #8FD3F0"></div>
+<div style="width: 64px; height: 64px; border-radius: 8px; background: #8FD3F0"></div>
+<div style="width: 64px; height: 64px; border-radius: 8px; background: #8FD3F0"></div>
+</div>
+<p style="font-size: 25px; font-weight: 600; line-height: 1.3">$go_cores cores still flat out after everyone left</p>
+<p style="color: #C9CEE6">No visitor got an answer, and nothing outside the loop can stop it. Go’s fix: check the request’s context inside every loop you write.</p>
+</div>
+<div style="background: #11142A; color: #F4F5FB; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<h3 style="font-size: 30px; color: #FFD23F">rnx</h3>
+<div style="display: flex; gap: 10px" role="img" aria-label="Three processor cores, all idle">
+<div style="width: 64px; height: 64px; box-sizing: border-box; border-radius: 8px; border: 3px solid #FFD23F"></div>
+<div style="width: 64px; height: 64px; box-sizing: border-box; border-radius: 8px; border: 3px solid #FFD23F"></div>
+<div style="width: 64px; height: 64px; box-sizing: border-box; border-radius: 8px; border: 3px solid #FFD23F"></div>
+</div>
+<p style="font-size: 25px; font-weight: 600; line-height: 1.3">Stopped in $spin_lo to $spin_hi&nbsp;ms, $rnx_cores&nbsp;cores busy</p>
+<p style="color: #C9CEE6">Each visitor got a clean error 500, and the server kept answering. Every request has a work limit of two million steps, switched on from the start.</p>
+</div>
+</div>
+</section>
+
+<section style="border: 3px solid #FFD23F; border-radius: 20px; padding: 36px 40px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 44px; position: relative">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h2 style="font-size: 58px; line-height: 1.08">2. A hundred million numbers, one answer</h2>
+<p style="font-size: 21px; color: #C9CEE6">Add up 100 million decimals already in memory. In rnx that is one call: on one core it already beats Go’s loop, and it spreads over more cores by itself.</p>
+<pre style="font-size: 17px; line-height: 1.5; background: #0B0D1C; border-radius: 10px; padding: 14px 18px"><span style="color: #FFD23F">rnx</span>  let s = x.sum();
+
+<span style="color: #8FD3F0">Go</span>   s := 0.0
+     for _, v := range x { s += v }</pre>
+<p style="color: #C9CEE6">rnx adds in the same fixed order on any number of cores, so the answer never moves. Go’s fix is to split the work over goroutines by hand: as fast, but each worker count gives a different answer.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 22px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; font-weight: 600"><span style="color: #8FD3F0">Go, the plain loop</span><span>$loop_go</span></div>
+<div style="height: 22px; border-radius: 4px; background: #8FD3F0"></div>
+<div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px"><span style="color: #FFD23F">rnx, x.sum() on 1 core</span><span>$rnx_1</span></div>
+<div style="height: 22px; width: $w_rnx_1; border-radius: 4px; background: #FFD23F"></div>
+<div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px"><span style="color: #8FD3F0">Go, $cpus goroutines by hand</span><span>$go_n</span></div>
+<div style="height: 22px; width: $w_go_n; border-radius: 4px; background: #8FD3F0"></div>
+<div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px"><span style="color: #FFD23F">rnx, x.sum() on $cpus cores</span><span>$rnx_n</span></div>
+<div style="height: 22px; width: $w_rnx_n; border-radius: 4px; background: #FFD23F"></div>
+</div>
+<table class="t">
+<thead>
+<tr><th scope="col" style="width: 34%; color: #C9CEE6; font-weight: 600">Who added</th><th scope="col" style="width: 42%; color: #C9CEE6; font-weight: 600">Total</th><th scope="col" style="width: 24%; color: #C9CEE6; font-weight: 600; text-align: right">Off by</th></tr>
+</thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 400">The exact total</th><td class="mono">$exact</td><td style="text-align: right">0</td></tr>
+<tr><th scope="row" style="font-weight: 600; color: #FFD23F">rnx, 1, 4 or $cpus cores</th><td class="mono">$t_rnx</td><td style="text-align: right; font-weight: 600">$e_rnx</td></tr>
+<tr><th scope="row" style="font-weight: 400; color: #8FD3F0">Go, the plain loop</th><td class="mono">$t_go0</td><td style="text-align: right">$e_go0</td></tr>
+<tr><th scope="row" style="font-weight: 400; color: #8FD3F0">Go, 4 goroutines</th><td class="mono">$t_go4</td><td style="text-align: right">$e_go4</td></tr>
+<tr><th scope="row" style="font-weight: 400; color: #8FD3F0">Go, $cpus goroutines</th><td class="mono">$t_goN</td><td style="text-align: right">$e_goN</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; position: relative">
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">3. Change a line, blink, done</h2>
+<p>Edit one line and run the file again. Time until the answer is on screen:</p>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; font-weight: 600"><span style="color: #8FD3F0">go run</span><span>$edit_go</span></div>
+<div style="height: 22px; border-radius: 4px; background: #8FD3F0"></div>
+<div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px"><span style="color: #FFD23F">rnx run</span><span>$edit_rnx</span></div>
+<div style="height: 22px; width: $w_edit; border-radius: 4px; background: #FFD23F"></div>
+</div>
+<p style="color: #C9CEE6">Middle value of $edits edits each, with Go’s build cache already warm.</p>
+</section>
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">4. One second means one second</h2>
+<p>Run a command with a 1-second limit. It has started a 12-second job in the background.</p>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; font-weight: 600"><span style="color: #8FD3F0">Go came back after</span><span>$child_go</span></div>
+<div style="height: 22px; border-radius: 4px; background: #8FD3F0"></div>
+<div style="display: flex; justify-content: space-between; font-weight: 600; margin-top: 8px"><span style="color: #FFD23F">rnx came back after</span><span>$child_rnx</span></div>
+<div style="height: 22px; width: $w_child; border-radius: 4px; background: #FFD23F"></div>
+</div>
+<p style="color: #C9CEE6">rnx ended the background job too. Go’s fix: set <code>WaitDelay</code>.</p>
+</section>
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">5. It knows when to hang up</h2>
+<p>Fetch a page from a server that takes the call and then never says a word.</p>
+<pre style="font-size: 17px; line-height: 1.5; background: #0B0D1C; border-radius: 10px; padding: 14px 18px"><span style="color: #8FD3F0">Go</span>   still waiting at $hang_go s,
+     when I stopped it
+<span style="color: #FFD23F">rnx</span>  gave up at $hang_rnx s: “the deadline
+     of 30000 ms was exceeded”</pre>
+<p style="color: #C9CEE6">Go’s fix: a client with its own <code>Timeout</code>.</p>
+</section>
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">6. Big numbers stay whole</h2>
+<p>Read a long ID from JSON and write it back, without declaring its type.</p>
+<pre style="font-size: 20px; line-height: 1.6; background: #0B0D1C; border-radius: 10px; padding: 14px 18px">in   9007199254740993
+<span style="color: #8FD3F0">Go</span>   900719925474099<span style="background: #8FD3F0; color: #0B0D1C; font-weight: 600">2</span>
+<span style="color: #FFD23F">rnx</span>  900719925474099<span style="background: #FFD23F; color: #0B0D1C; font-weight: 600">3</span></pre>
+<p style="color: #C9CEE6">Go’s fix: declare the type, or call <code>UseNumber</code>.</p>
+</section>
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">7. Overflow is caught, not wrapped</h2>
+<p>Add 1 to the largest 64-bit balance there is.</p>
+<pre style="font-size: 17px; line-height: 1.5; background: #0B0D1C; border-radius: 10px; padding: 14px 18px"><span style="color: #8FD3F0">Go</span>   -9223372036854775808
+     no error, the sign flipped
+<span style="color: #FFD23F">rnx</span>  Numerical overflow in i64
+     addition, at line 3, column 17</pre>
+<p style="color: #C9CEE6">Go’s fix: check before every addition that could overflow.</p>
+</section>
+
+<section style="background: #1D2347; border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="font-size: 34px; line-height: 1.15">8. Your only copy survives</h2>
+<p>Rename a draft to a name that is already taken by another file.</p>
+<pre style="font-size: 17px; line-height: 1.5; background: #0B0D1C; border-radius: 10px; padding: 14px 18px"><span style="color: #8FD3F0">Go</span>   no error
+     old file is gone
+<span style="color: #FFD23F">rnx</span>  destination already exists
+     old file is untouched</pre>
+<p style="color: #C9CEE6">Go’s fix: <code>os.Link</code>, then <code>os.Remove</code>.</p>
+</section>
+</div>
+
+<section style="border: 3px solid #8FD3F0; border-radius: 20px; padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; position: relative">
+<h2 style="font-size: 34px; line-height: 1.15; color: #8FD3F0">Where Go still wins</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px">
+<p><strong style="font-weight: 600">It’s released.</strong> Go runs on Linux, macOS and Windows. rnx is version 0.0.0 and has only been run on Linux.</p>
+<p><strong style="font-weight: 600">Small programs to ship.</strong> A $go_size MB file that runs alone. An rnx script needs the $rnx_size MB rnx program.</p>
+<p><strong style="font-weight: 600">Secure web serving.</strong> HTTPS and HTTP/2 are built in. rnx serves plain HTTP/1 and needs a proxy in front for HTTPS.</p>
+<p><strong style="font-weight: 600">Long loops, no flag.</strong> 200 million loop steps took Go $fib_go s and rnx $fib_rnx s. rnx stops any script past two million steps unless you raise its limit.</p>
+</div>
+</section>
+
+<p style="font-size: 17px; color: #B4BAD6; position: relative">Measured on $date on one $cpu desktop running Linux$power, with $go and rnx built from commit $rev. Trick 2 and the 200-million-step loop ran with <code>rnx run --budget</code>. Best of 10 sums and of 5 loops. Programs and full results: rnx-bench, scripts/go_tricks.</p>
+</div>
+</body>
+</html>
