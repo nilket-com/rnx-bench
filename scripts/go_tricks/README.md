@@ -49,3 +49,25 @@ content. The page loads its fonts from Google Fonts.
 ```sh
 python3 -B "$h/poster.py" . figure.png --chrome "$chrome_headless_shell"
 ```
+
+## Polynomial
+
+[`poly.py`](poly.py) times one more job: p(x) = x⁸ + 2x⁷ + … + 8x + 9, written
+out by Horner's rule (15 operations per value), summed over the same kind of
+100,000,000 f64 values as `sum`. rnx runs
+`x.iter().map(|a| p(a)).sum()` ([`rn/poly.rn`](rn/poly.rn)); Go runs a plain
+loop or one goroutine per chunk ([`go/poly`](go/poly/main.go)), on 1, 4 and all
+CPUs with `taskset`, best of 10 sums each. First it checks that rnx
+([`rn/poly_values.rn`](rn/poly_values.rn)), Go and Python compute bit-identical
+values of p for all 1,000 distinct inputs, so the exact total is well defined.
+It takes about two minutes.
+
+```sh
+python3 -B "$h/poly.py" "$rnx" "$go_root"
+python3 -B "$h/poly_report.py" . > report.md
+python3 -B "$h/poly_graphic.py" . figure.svg
+inkscape figure.svg -w 1600 --export-filename=figure.png
+```
+
+`poly_graphic.py` needs fontTools and the Lato and Ubuntu Mono fonts, and draws
+the text as outlines.

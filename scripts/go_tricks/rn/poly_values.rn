@@ -1,0 +1,15 @@
+pub fn main(args) {
+	let n = 1000;
+	let x = std::num::Array::filled(n, 0.0);
+	let i = 0;
+	while i < n {
+		x[i] = (i as f64 + 0.5) / 1000.0;
+		i += 1;
+	}
+	let z = x.iter().map(|a| (((((((a + 2.0) * a + 3.0) * a + 4.0) * a + 5.0) * a + 6.0) * a + 7.0) * a + 8.0) * a + 9.0).collect();
+	let i = 0;
+	while i < n {
+		println!("{}", z[i]);
+		i += 1;
+	}
+}

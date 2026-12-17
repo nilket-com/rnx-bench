@@ -1,0 +1,22 @@
+pub fn main(args) {
+	let n = 100000000;
+	let x = std::num::Array::filled(n, 0.0);
+	let i = 0;
+	while i < n {
+		x[i] = ((i * 37 % 1000) as f64 + 0.5) / 1000.0;
+		i += 1;
+	}
+	let best = 9223372036854775807;
+	let s = 0.0;
+	let r = 0;
+	while r < 10 {
+		let t0 = time::monotonic_ns();
+		s = x.iter().map(|a| (((((((a + 2.0) * a + 3.0) * a + 4.0) * a + 5.0) * a + 6.0) * a + 7.0) * a + 8.0) * a + 9.0).sum();
+		let t = time::monotonic_ns() - t0;
+		if t < best {
+			best = t;
+		}
+		r += 1;
+	}
+	println!("{} {}", s, best);
+}
