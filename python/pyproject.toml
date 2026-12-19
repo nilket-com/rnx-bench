@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "rnx"
+version = "0.0.0"
+description = "Python interface to rnx column kernels over the Arrow C Data Interface"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+test = [
+	"pytest==9.2.0",
+	"pyarrow==26.0.1",
+	"polars==2.2.0",
+	"numpy==2.5.5",
+]
+
+[tool.maturin]
+features = ["pyo3/extension-module", "pyo3/abi3-py39"]

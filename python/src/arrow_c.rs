@@ -1,0 +1,845 @@
+//! Minimal Arrow C Data Interface and C Stream Interface implementation (no Arrow crate).
+//!
+//! Safety invariants enforced at the FFI boundary:
+//! - Every imported ArrowSchema, ArrowArray and ArrowArrayStream is moved out of its
+//!   PyCapsule into an RAII owner that invokes its `release` callback exactly once, on
+//!   both success and error.
+//! - Every borrowed value and validity buffer is validated for type, child/dictionary
+//!   absence, buffer count, non-negative length/offset, overflow-checked bounds, and
+//!   strict Rust alignment (unaligned buffers are rejected, never copied).
+//! - Empty arrays (`length == 0`) and absent/null buffers are handled explicitly.
+//! - Exported `Column` outputs transfer ownership via `Arc` + `ArrowArray::release`
+//!   with zero copies.
+
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::mem::{align_of, size_of};
+use std::ptr;
+use std::sync::Arc;
+
+use ::rnx::column::{BitSlice, Chunk, ColumnSlice, ColumnType, ColumnValues, Output};
+use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyCapsule, PyTuple};
+
+const ARROW_FLAG_NULLABLE: i64 = 2;
+
+#[repr(C)]
+pub struct ArrowSchema {
+	pub format: *const c_char,
+	pub name: *const c_char,
+	pub metadata: *const c_char,
+	pub flags: i64,
+	pub n_children: i64,
+	pub children: *mut *mut ArrowSchema,
+	pub dictionary: *mut ArrowSchema,
+	pub release: Option<unsafe extern "C" fn(*mut ArrowSchema)>,
+	pub private_data: *mut c_void,
+}
+
+// Safety: C Data ArrowSchema is an immutable FFI descriptor released once on drop.
+unsafe impl Send for ArrowSchema {}
+
+impl ArrowSchema {
+	pub const fn empty() -> Self {
+		Self {
+			format: ptr::null(),
+			name: ptr::null(),
+			metadata: ptr::null(),
+			flags: 0,
+			n_children: 0,
+			children: ptr::null_mut(),
+			dictionary: ptr::null_mut(),
+			release: None,
+			private_data: ptr::null_mut(),
+		}
+	}
+}
+
+#[repr(C)]
+pub struct ArrowArray {
+	pub length: i64,
+	pub null_count: i64,
+	pub offset: i64,
+	pub n_buffers: i64,
+	pub n_children: i64,
+	pub buffers: *mut *const c_void,
+	pub children: *mut *mut ArrowArray,
+	pub dictionary: *mut ArrowArray,
+	pub release: Option<unsafe extern "C" fn(*mut ArrowArray)>,
+	pub private_data: *mut c_void,
+}
+
+// Safety: C Data ArrowArray owns immutable buffers released once on drop.
+unsafe impl Send for ArrowArray {}
+
+impl ArrowArray {
+	pub const fn empty() -> Self {
+		Self {
+			length: 0,
+			null_count: 0,
+			offset: 0,
+			n_buffers: 0,
+			n_children: 0,
+			buffers: ptr::null_mut(),
+			children: ptr::null_mut(),
+			dictionary: ptr::null_mut(),
+			release: None,
+			private_data: ptr::null_mut(),
+		}
+	}
+}
+
+#[repr(C)]
+pub struct ArrowArrayStream {
+	pub get_schema: Option<unsafe extern "C" fn(*mut ArrowArrayStream, *mut ArrowSchema) -> c_int>,
+	pub get_next: Option<unsafe extern "C" fn(*mut ArrowArrayStream, *mut ArrowArray) -> c_int>,
+	pub get_last_error: Option<unsafe extern "C" fn(*mut ArrowArrayStream) -> *const c_char>,
+	pub release: Option<unsafe extern "C" fn(*mut ArrowArrayStream)>,
+	pub private_data: *mut c_void,
+}
+
+impl ArrowArrayStream {
+	pub const fn empty() -> Self {
+		Self {
+			get_schema: None,
+			get_next: None,
+			get_last_error: None,
+			release: None,
+			private_data: ptr::null_mut(),
+		}
+	}
+}
+
+pub struct OwnedSchema {
+	raw: ArrowSchema,
+}
+
+// Safety: OwnedSchema holds an immutable C Data schema whose release callback is
+// only invoked on drop after all borrows end.
+unsafe impl Send for OwnedSchema {}
+
+impl Drop for OwnedSchema {
+	fn drop(&mut self) {
+		if let Some(release) = self.raw.release {
+			unsafe { release(&mut self.raw) };
+		}
+	}
+}
+
+pub struct OwnedArray {
+	raw: ArrowArray,
+}
+
+// Safety: OwnedArray owns immutable Arrow buffers exported via C Data Interface
+// and is released once on drop after all borrows end.
+unsafe impl Send for OwnedArray {}
+
+impl Drop for OwnedArray {
+	fn drop(&mut self) {
+		if let Some(release) = self.raw.release {
+			unsafe { release(&mut self.raw) };
+		}
+	}
+}
+
+struct OwnedStream {
+	raw: ArrowArrayStream,
+}
+
+impl Drop for OwnedStream {
+	fn drop(&mut self) {
+		if let Some(release) = self.raw.release {
+			unsafe { release(&mut self.raw) };
+		}
+	}
+}
+
+impl OwnedStream {
+	fn last_error(&mut self) -> String {
+		let Some(f) = self.raw.get_last_error else {
+			return "stream error (no get_last_error callback)".to_string();
+		};
+		let ptr = unsafe { f(&mut self.raw) };
+		if ptr.is_null() {
+			"stream error".to_string()
+		} else {
+			unsafe { CStr::from_ptr(ptr) }
+				.to_string_lossy()
+				.into_owned()
+		}
+	}
+
+	fn get_schema(&mut self) -> PyResult<OwnedSchema> {
+		let f = self
+			.raw
+			.get_schema
+			.ok_or_else(|| PyValueError::new_err("ArrowArrayStream has null get_schema"))?;
+		let mut schema = ArrowSchema::empty();
+		let rc = unsafe { f(&mut self.raw, &mut schema) };
+		if rc != 0 {
+			return Err(PyRuntimeError::new_err(format!(
+				"ArrowArrayStream::get_schema failed (code {rc}): {}",
+				self.last_error()
+			)));
+		}
+		if schema.release.is_none() {
+			return Err(PyValueError::new_err(
+				"ArrowArrayStream::get_schema returned a released schema",
+			));
+		}
+		Ok(OwnedSchema { raw: schema })
+	}
+
+	fn get_next(&mut self) -> PyResult<Option<OwnedArray>> {
+		let f = self
+			.raw
+			.get_next
+			.ok_or_else(|| PyValueError::new_err("ArrowArrayStream has null get_next"))?;
+		let mut array = ArrowArray::empty();
+		let rc = unsafe { f(&mut self.raw, &mut array) };
+		if rc != 0 {
+			return Err(PyRuntimeError::new_err(format!(
+				"ArrowArrayStream::get_next failed (code {rc}): {}",
+				self.last_error()
+			)));
+		}
+		if array.release.is_none() {
+			Ok(None)
+		} else {
+			Ok(Some(OwnedArray { raw: array }))
+		}
+	}
+}
+
+fn take_capsule<T>(
+	obj: &Bound<'_, PyAny>,
+	expected_name: &'static CStr,
+	empty: T,
+	is_released: impl FnOnce(&T) -> bool,
+) -> PyResult<T> {
+	let cap = obj.downcast::<PyCapsule>().map_err(|_| {
+		PyTypeError::new_err(format!(
+			"expected PyCapsule({}), got {}",
+			expected_name.to_string_lossy(),
+			obj.get_type()
+				.name()
+				.map(|n| n.to_string())
+				.unwrap_or_default()
+		))
+	})?;
+	let actual_name = cap
+		.name()
+		.map_err(|e| PyTypeError::new_err(format!("failed to read Arrow PyCapsule name: {e}")))?;
+	if actual_name != Some(expected_name) {
+		return Err(PyTypeError::new_err(format!(
+			"expected Arrow PyCapsule({}), got {:?}",
+			expected_name.to_string_lossy(),
+			actual_name.map(|n| n.to_string_lossy().into_owned())
+		)));
+	}
+	#[allow(deprecated)]
+	let ptr = cap.pointer() as *mut T;
+	if ptr.is_null() {
+		return Err(PyValueError::new_err("Arrow PyCapsule has null pointer"));
+	}
+	let raw = unsafe { ptr::replace(ptr, empty) };
+	if is_released(&raw) {
+		return Err(PyValueError::new_err(format!(
+			"Arrow capsule ({}) was already released",
+			expected_name.to_string_lossy()
+		)));
+	}
+	Ok(raw)
+}
+
+fn parse_schema_type(schema: &ArrowSchema) -> PyResult<ColumnType> {
+	if schema.format.is_null() {
+		return Err(PyValueError::new_err("ArrowSchema has null format"));
+	}
+	if schema.n_children != 0 {
+		return Err(PyTypeError::new_err(
+			"unsupported Arrow schema: nested/struct arrays and RecordBatches are not primitive columns",
+		));
+	}
+	if !schema.dictionary.is_null() {
+		return Err(PyTypeError::new_err(
+			"unsupported Arrow schema: dictionary-encoded arrays are not supported",
+		));
+	}
+	let fmt = unsafe { CStr::from_ptr(schema.format) }
+		.to_str()
+		.map_err(|_| PyValueError::new_err("ArrowSchema format is not valid UTF-8"))?;
+	match fmt {
+		"c" => Ok(ColumnType::I8),
+		"s" => Ok(ColumnType::I16),
+		"i" => Ok(ColumnType::I32),
+		"C" => Ok(ColumnType::U8),
+		"S" => Ok(ColumnType::U16),
+		"I" => Ok(ColumnType::U32),
+		"l" => Ok(ColumnType::I64),
+		"g" => Ok(ColumnType::F64),
+		"b" => Ok(ColumnType::Bool),
+		other => Err(PyTypeError::new_err(format!(
+			"unsupported Arrow column format {other:?}; expected primitive i8/i16/i32/u8/u16/u32/i64/f64/bool"
+		))),
+	}
+}
+
+/// Owned Arrow input for a single chunk (or an empty 0-chunk stream) held alive across `Kernel::map`.
+pub struct ImportedColumn {
+	_schema: OwnedSchema,
+	array: Option<OwnedArray>,
+	ty: ColumnType,
+}
+
+impl ImportedColumn {
+	/// Borrow as an `rnx::column::Chunk<'_>` without copying.
+	pub fn as_chunk(&self) -> PyResult<Chunk<'_>> {
+		let Some(owned) = &self.array else {
+			return Ok(Chunk {
+				values: empty_slice(self.ty),
+				validity: None,
+			});
+		};
+		validate_and_borrow(&owned.raw, self.ty)
+	}
+}
+
+fn empty_slice(ty: ColumnType) -> ColumnSlice<'static> {
+	match ty {
+		ColumnType::I8 => ColumnSlice::I8(&[]),
+		ColumnType::I16 => ColumnSlice::I16(&[]),
+		ColumnType::I32 => ColumnSlice::I32(&[]),
+		ColumnType::U8 => ColumnSlice::U8(&[]),
+		ColumnType::U16 => ColumnSlice::U16(&[]),
+		ColumnType::U32 => ColumnSlice::U32(&[]),
+		ColumnType::I64 => ColumnSlice::I64(&[]),
+		ColumnType::F64 => ColumnSlice::F64(&[]),
+		ColumnType::Bool => ColumnSlice::Bool(BitSlice::new(&[], 0, 0).expect("empty bit slice")),
+	}
+}
+
+fn borrow_typed_slice<'a, T>(
+	base: *const c_void,
+	offset: usize,
+	length: usize,
+	label: &str,
+) -> PyResult<&'a [T]> {
+	if length == 0 {
+		return Ok(&[]);
+	}
+	if base.is_null() {
+		return Err(PyValueError::new_err(format!(
+			"ArrowArray has null value buffer for non-empty {label} array (length={length})"
+		)));
+	}
+	let elem_size = size_of::<T>();
+	let byte_offset = offset
+		.checked_mul(elem_size)
+		.ok_or_else(|| PyValueError::new_err("ArrowArray offset byte overflow"))?;
+	let end_bytes = offset
+		.checked_add(length)
+		.and_then(|n| n.checked_mul(elem_size))
+		.ok_or_else(|| PyValueError::new_err("ArrowArray length byte overflow"))?;
+	if end_bytes > isize::MAX as usize {
+		return Err(PyValueError::new_err(
+			"ArrowArray byte extent exceeds isize::MAX",
+		));
+	}
+	let ptr = unsafe { (base as *const u8).add(byte_offset) };
+	let align = align_of::<T>();
+	if !(ptr as usize).is_multiple_of(align) {
+		return Err(PyValueError::new_err(format!(
+			"unaligned Arrow {label} value buffer (ptr={ptr:p}, required alignment={align}); rnx rejects unaligned buffers rather than copying"
+		)));
+	}
+	Ok(unsafe { std::slice::from_raw_parts(ptr as *const T, length) })
+}
+
+fn borrow_bit_slice<'a>(
+	base: *const c_void,
+	offset: usize,
+	length: usize,
+	label: &str,
+) -> PyResult<BitSlice<'a>> {
+	if length == 0 {
+		return Ok(BitSlice::new(&[], 0, 0).expect("empty bit slice"));
+	}
+	if base.is_null() {
+		return Err(PyValueError::new_err(format!(
+			"ArrowArray has null {label} bitmap for non-empty array (length={length})"
+		)));
+	}
+	let total_bits = offset
+		.checked_add(length)
+		.ok_or_else(|| PyValueError::new_err("ArrowArray bit length overflow"))?;
+	let byte_len = total_bits.div_ceil(8);
+	if byte_len > isize::MAX as usize {
+		return Err(PyValueError::new_err(
+			"ArrowArray bitmap byte extent exceeds isize::MAX",
+		));
+	}
+	let byte_offset = offset / 8;
+	let bit_offset = offset % 8;
+	let slice_bytes = byte_len
+		.checked_sub(byte_offset)
+		.ok_or_else(|| PyValueError::new_err("ArrowArray bit offset underflow"))?;
+	let ptr = unsafe { (base as *const u8).add(byte_offset) };
+	let bytes = unsafe { std::slice::from_raw_parts(ptr, slice_bytes) };
+	BitSlice::new(bytes, bit_offset, length)
+		.map_err(|_| PyValueError::new_err(format!("invalid Arrow {label} BitSlice")))
+}
+
+fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<Chunk<'a>> {
+	if array.n_children != 0 {
+		return Err(PyTypeError::new_err(
+			"unsupported ArrowArray: child arrays are not supported for primitive columns",
+		));
+	}
+	if !array.dictionary.is_null() {
+		return Err(PyTypeError::new_err(
+			"unsupported ArrowArray: dictionary arrays are not supported",
+		));
+	}
+	if array.length < 0 {
+		return Err(PyValueError::new_err(format!(
+			"invalid ArrowArray negative length {}",
+			array.length
+		)));
+	}
+	if array.offset < 0 {
+		return Err(PyValueError::new_err(format!(
+			"invalid ArrowArray negative offset {}",
+			array.offset
+		)));
+	}
+	if array.null_count < -1 || (array.null_count >= 0 && array.null_count > array.length) {
+		return Err(PyValueError::new_err(format!(
+			"invalid ArrowArray null_count {} for length {}",
+			array.null_count, array.length
+		)));
+	}
+	if array.n_buffers != 2 {
+		return Err(PyValueError::new_err(format!(
+			"invalid ArrowArray n_buffers={} (expected 2 for primitive/bool layout)",
+			array.n_buffers
+		)));
+	}
+	if array.buffers.is_null() {
+		return Err(PyValueError::new_err(
+			"invalid ArrowArray: buffers pointer is null",
+		));
+	}
+	let length = usize::try_from(array.length)
+		.map_err(|_| PyValueError::new_err("ArrowArray length exceeds usize"))?;
+	let offset = usize::try_from(array.offset)
+		.map_err(|_| PyValueError::new_err("ArrowArray offset exceeds usize"))?;
+	let buffers = unsafe { std::slice::from_raw_parts(array.buffers, 2) };
+	let validity_ptr = buffers[0];
+	let values_ptr = buffers[1];
+
+	let validity = if length == 0 {
+		None
+	} else if validity_ptr.is_null() {
+		if array.null_count != 0 {
+			return Err(PyValueError::new_err(format!(
+				"invalid ArrowArray: null validity bitmap with null_count={}",
+				array.null_count
+			)));
+		}
+		None
+	} else {
+		Some(borrow_bit_slice(validity_ptr, offset, length, "validity")?)
+	};
+
+	let values = match ty {
+		ColumnType::I8 => {
+			ColumnSlice::I8(borrow_typed_slice::<i8>(values_ptr, offset, length, "i8")?)
+		}
+		ColumnType::I16 => ColumnSlice::I16(borrow_typed_slice::<i16>(
+			values_ptr, offset, length, "i16",
+		)?),
+		ColumnType::I32 => ColumnSlice::I32(borrow_typed_slice::<i32>(
+			values_ptr, offset, length, "i32",
+		)?),
+		ColumnType::U8 => {
+			ColumnSlice::U8(borrow_typed_slice::<u8>(values_ptr, offset, length, "u8")?)
+		}
+		ColumnType::U16 => ColumnSlice::U16(borrow_typed_slice::<u16>(
+			values_ptr, offset, length, "u16",
+		)?),
+		ColumnType::U32 => ColumnSlice::U32(borrow_typed_slice::<u32>(
+			values_ptr, offset, length, "u32",
+		)?),
+		ColumnType::I64 => ColumnSlice::I64(borrow_typed_slice::<i64>(
+			values_ptr, offset, length, "i64",
+		)?),
+		ColumnType::F64 => ColumnSlice::F64(borrow_typed_slice::<f64>(
+			values_ptr, offset, length, "f64",
+		)?),
+		ColumnType::Bool => {
+			ColumnSlice::Bool(borrow_bit_slice(values_ptr, offset, length, "bool")?)
+		}
+	};
+
+	Ok(Chunk { values, validity })
+}
+
+/// Import one Arrow column via `__arrow_c_array__` or a single-chunk `__arrow_c_stream__`.
+pub fn import_column(obj: &Bound<'_, PyAny>, expected: ColumnType) -> PyResult<ImportedColumn> {
+	if obj.hasattr("__arrow_c_array__")? {
+		let pair = obj.call_method0("__arrow_c_array__")?;
+		let tuple = pair.downcast::<PyTuple>().map_err(|_| {
+			PyTypeError::new_err("__arrow_c_array__ must return a (schema, array) tuple")
+		})?;
+		if tuple.len() != 2 {
+			return Err(PyTypeError::new_err(
+				"__arrow_c_array__ must return a 2-tuple (schema, array)",
+			));
+		}
+		let schema = OwnedSchema {
+			raw: take_capsule(
+				&tuple.get_item(0)?,
+				c"arrow_schema",
+				ArrowSchema::empty(),
+				|s| s.release.is_none(),
+			)?,
+		};
+		let array = OwnedArray {
+			raw: take_capsule(
+				&tuple.get_item(1)?,
+				c"arrow_array",
+				ArrowArray::empty(),
+				|a| a.release.is_none(),
+			)?,
+		};
+		let actual = parse_schema_type(&schema.raw)?;
+		if actual != expected {
+			return Err(PyTypeError::new_err(format!(
+				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
+			)));
+		}
+		let imported = ImportedColumn {
+			_schema: schema,
+			array: Some(array),
+			ty: actual,
+		};
+		let _ = imported.as_chunk()?;
+		return Ok(imported);
+	}
+
+	if obj.hasattr("__arrow_c_stream__")? {
+		let cap = obj.call_method0("__arrow_c_stream__")?;
+		let mut stream = OwnedStream {
+			raw: take_capsule(
+				&cap,
+				c"arrow_array_stream",
+				ArrowArrayStream::empty(),
+				|s| s.release.is_none(),
+			)?,
+		};
+		let schema = stream.get_schema()?;
+		let actual = parse_schema_type(&schema.raw)?;
+		if actual != expected {
+			return Err(PyTypeError::new_err(format!(
+				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
+			)));
+		}
+		let first = stream.get_next()?;
+		if first.is_some() && stream.get_next()?.is_some() {
+			return Err(PyValueError::new_err(
+				"multi-chunk Arrow streams are not supported in P0 (expected a single-chunk stream)",
+			));
+		}
+		let imported = ImportedColumn {
+			_schema: schema,
+			array: first,
+			ty: actual,
+		};
+		let _ = imported.as_chunk()?;
+		return Ok(imported);
+	}
+
+	Err(PyTypeError::new_err(format!(
+		"object of type {} does not implement __arrow_c_array__ or __arrow_c_stream__",
+		obj.get_type()
+			.name()
+			.map(|n| n.to_string())
+			.unwrap_or_default()
+	)))
+}
+
+struct ExportedColumn {
+	ty: ColumnType,
+	values: ColumnValues,
+	validity: Option<Vec<u8>>,
+	len: usize,
+	null_count: usize,
+}
+
+fn count_nulls(validity: &[u8], len: usize) -> usize {
+	let full_bytes = len / 8;
+	let rem_bits = len % 8;
+	let mut valid = 0usize;
+	for &b in &validity[..full_bytes] {
+		valid += b.count_ones() as usize;
+	}
+	if rem_bits != 0 {
+		let mask = (1u8 << rem_bits) - 1;
+		valid += (validity[full_bytes] & mask).count_ones() as usize;
+	}
+	len - valid
+}
+
+fn format_for_output(ty: ColumnType) -> &'static CStr {
+	match ty {
+		ColumnType::I64 => c"l",
+		ColumnType::F64 => c"g",
+		ColumnType::Bool => c"b",
+		_ => unreachable!("verified wide output"),
+	}
+}
+
+pub fn dtype_name(ty: ColumnType) -> &'static str {
+	match ty {
+		ColumnType::I8 => "i8",
+		ColumnType::I16 => "i16",
+		ColumnType::I32 => "i32",
+		ColumnType::U8 => "u8",
+		ColumnType::U16 => "u16",
+		ColumnType::U32 => "u32",
+		ColumnType::I64 => "i64",
+		ColumnType::F64 => "f64",
+		ColumnType::Bool => "bool",
+	}
+}
+
+struct ExportArrayPrivate {
+	_owner: Arc<ExportedColumn>,
+	buffers: [*const c_void; 2],
+}
+
+unsafe extern "C" fn release_exported_schema(schema: *mut ArrowSchema) {
+	if schema.is_null() {
+		return;
+	}
+	let s = unsafe { &mut *schema };
+	s.release = None;
+}
+
+unsafe extern "C" fn release_exported_array(array: *mut ArrowArray) {
+	if array.is_null() {
+		return;
+	}
+	let a = unsafe { &mut *array };
+	if !a.private_data.is_null() {
+		let private = a.private_data as *mut ExportArrayPrivate;
+		a.private_data = ptr::null_mut();
+		a.buffers = ptr::null_mut();
+		drop(unsafe { Box::from_raw(private) });
+	}
+	a.release = None;
+}
+
+/// Owned Arrow column returned by `Kernel.__call__`. Exports `__arrow_c_array__` with zero copies.
+#[pyclass(name = "Column", frozen)]
+pub struct PyColumn {
+	inner: Arc<ExportedColumn>,
+}
+
+impl PyColumn {
+	pub fn from_output(ty: ColumnType, output: Output) -> Self {
+		let null_count = match &output.validity {
+			Some(bits) if output.len > 0 => count_nulls(bits, output.len),
+			_ => 0,
+		};
+		Self {
+			inner: Arc::new(ExportedColumn {
+				ty,
+				values: output.values,
+				validity: output.validity,
+				len: output.len,
+				null_count,
+			}),
+		}
+	}
+}
+
+#[pymethods]
+impl PyColumn {
+	fn __len__(&self) -> usize {
+		self.inner.len
+	}
+
+	#[getter]
+	fn dtype(&self) -> &'static str {
+		dtype_name(self.inner.ty)
+	}
+
+	#[pyo3(signature = (requested_schema=None))]
+	fn __arrow_c_array__<'py>(
+		&self,
+		py: Python<'py>,
+		requested_schema: Option<&Bound<'py, PyAny>>,
+	) -> PyResult<Bound<'py, PyTuple>> {
+		if requested_schema.is_some() {
+			return Err(PyNotImplementedError::new_err(
+				"requested_schema casting is not supported on rnx.Column.__arrow_c_array__",
+			));
+		}
+
+		let length = i64::try_from(self.inner.len)
+			.map_err(|_| PyValueError::new_err("output length exceeds i64"))?;
+		let null_count = i64::try_from(self.inner.null_count)
+			.map_err(|_| PyValueError::new_err("output null_count exceeds i64"))?;
+
+		let schema = ArrowSchema {
+			format: format_for_output(self.inner.ty).as_ptr(),
+			name: c"".as_ptr(),
+			metadata: ptr::null(),
+			flags: ARROW_FLAG_NULLABLE,
+			n_children: 0,
+			children: ptr::null_mut(),
+			dictionary: ptr::null_mut(),
+			release: Some(release_exported_schema),
+			private_data: ptr::null_mut(),
+		};
+		let schema_cap = PyCapsule::new_with_destructor(
+			py,
+			schema,
+			Some(c"arrow_schema".to_owned()),
+			|mut s: ArrowSchema, _| {
+				if let Some(release) = s.release {
+					unsafe { release(&mut s) };
+				}
+			},
+		)?;
+
+		let array_cap =
+			build_exported_array_capsule(Arc::clone(&self.inner), length, null_count, |array| {
+				PyCapsule::new_with_destructor(
+					py,
+					array,
+					Some(c"arrow_array".to_owned()),
+					|mut a: ArrowArray, _| {
+						if let Some(release) = a.release {
+							unsafe { release(&mut a) };
+						}
+					},
+				)
+			})?;
+
+		PyTuple::new(py, [schema_cap.into_any(), array_cap.into_any()])
+	}
+}
+
+/// Rollback guard reclaiming `ExportArrayPrivate` if capsule creation fails
+/// before ownership transfers to the `PyCapsule` destructor.
+struct ExportPrivateGuard(*mut ExportArrayPrivate);
+
+impl ExportPrivateGuard {
+	fn disarm(self) {
+		std::mem::forget(self);
+	}
+}
+
+impl Drop for ExportPrivateGuard {
+	fn drop(&mut self) {
+		unsafe { drop(Box::from_raw(self.0)) };
+	}
+}
+
+fn build_exported_array_capsule<T, E, F>(
+	owner: Arc<ExportedColumn>,
+	length: i64,
+	null_count: i64,
+	make_capsule: F,
+) -> Result<T, E>
+where
+	F: FnOnce(ArrowArray) -> Result<T, E>,
+{
+	let validity_ptr = match &owner.validity {
+		Some(bits) if owner.len > 0 => bits.as_ptr() as *const c_void,
+		_ => ptr::null(),
+	};
+	let values_ptr = if owner.len == 0 {
+		ptr::null()
+	} else {
+		match &owner.values {
+			ColumnValues::I64(v) => v.as_ptr() as *const c_void,
+			ColumnValues::F64(v) => v.as_ptr() as *const c_void,
+			ColumnValues::Bool(v) => v.as_ptr() as *const c_void,
+		}
+	};
+
+	let private = Box::new(ExportArrayPrivate {
+		_owner: owner,
+		buffers: [validity_ptr, values_ptr],
+	});
+	let guard = ExportPrivateGuard(Box::into_raw(private));
+	// Derive buffers_ptr from the raw pointer after into_raw so moving the Box
+	// never invalidates the pointer under Rust aliasing rules.
+	let buffers_ptr = unsafe { (*guard.0).buffers.as_mut_ptr() };
+
+	let array = ArrowArray {
+		length,
+		null_count,
+		offset: 0,
+		n_buffers: 2,
+		n_children: 0,
+		buffers: buffers_ptr,
+		children: ptr::null_mut(),
+		dictionary: ptr::null_mut(),
+		release: Some(release_exported_array),
+		private_data: guard.0 as *mut c_void,
+	};
+	let cap = make_capsule(array)?;
+	guard.disarm();
+	Ok(cap)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn export_capsule_creation_error_reclaims_private_and_arc() {
+		let owner = Arc::new(ExportedColumn {
+			ty: ColumnType::I64,
+			values: ColumnValues::I64(vec![10, 20, 30]),
+			validity: None,
+			len: 3,
+			null_count: 0,
+		});
+		assert_eq!(Arc::strong_count(&owner), 1);
+
+		let res: Result<(), &'static str> =
+			build_exported_array_capsule(Arc::clone(&owner), 3, 0, |arr| {
+				assert_eq!(Arc::strong_count(&owner), 2);
+				assert!(arr.release.is_some());
+				assert!(!arr.private_data.is_null());
+				Err("injected PyCapsule_New failure")
+			});
+		assert_eq!(res, Err("injected PyCapsule_New failure"));
+		assert_eq!(Arc::strong_count(&owner), 1);
+	}
+
+	#[test]
+	fn export_capsule_success_releases_arc_via_release_callback() {
+		let owner = Arc::new(ExportedColumn {
+			ty: ColumnType::I64,
+			values: ColumnValues::I64(vec![10, 20, 30]),
+			validity: None,
+			len: 3,
+			null_count: 0,
+		});
+		assert_eq!(Arc::strong_count(&owner), 1);
+
+		let mut arr = build_exported_array_capsule(Arc::clone(&owner), 3, 0, Ok::<_, ()>).unwrap();
+		assert_eq!(Arc::strong_count(&owner), 2);
+		let release = arr.release.expect("release callback live on entry");
+		unsafe { release(&mut arr) };
+		assert!(arr.release.is_none());
+		assert_eq!(Arc::strong_count(&owner), 1);
+	}
+}

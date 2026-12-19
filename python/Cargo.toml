@@ -1,0 +1,18 @@
+[package]
+name = "rnx-python"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+name = "rnx"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["abi3-py39"] }
+rnx = { git = "https://github.com/nilket-com/rnx.git", rev = "914484a2fa3beb82394b32859472e560be20efba", default-features = false }
