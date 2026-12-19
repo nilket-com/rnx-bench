@@ -33,6 +33,22 @@ def test_abi3_bytes_and_memoryview_smoke():
 			pass
 		assert ki64.last_path().startswith("path=none; completed=false;")
 
+	# Multi-core morsels over raw bytes without PyArrow/Polars/NumPy
+	kpar = rnx.kernel(
+		"pub fn f(x) { x * 2 + 1 }",
+		"f",
+		["u8"],
+		"i64",
+		32 << 20,
+		1 << 24,
+		threads=4,
+		morsel_rows=64,
+	)
+	assert kpar.threads == 4 and kpar.morsel_rows == 64
+	out_par = kpar(bytes(range(256)) * 2)
+	assert len(out_par) == 512 and out_par.dtype == "i64"
+	assert "completed=true; rows=512; valid_rows=512; attempts=8;" in kpar.last_path()
+
 	# Core-only refusal
 	try:
 		rnx.kernel("pub fn f(x) { if x < 0 { -x } else { x } }", "f", ["i64"], "i64", 16 << 20, 1 << 20)

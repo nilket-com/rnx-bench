@@ -17,6 +17,9 @@ test = [
 	"polars==2.2.0",
 	"numpy==2.5.5",
 ]
+bench = [
+	"numexpr==2.14.2",
+]
 
 [tool.maturin]
 features = ["pyo3/extension-module", "pyo3/abi3-py311"]

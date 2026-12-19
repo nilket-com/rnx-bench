@@ -11,17 +11,18 @@
 //! - Exported `Column` outputs transfer ownership via `Arc` + `ArrowArray::release`
 //!   with zero copies.
 
+use std::alloc::{Layout, alloc_zeroed};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{align_of, size_of};
 use std::ptr;
 use std::sync::Arc;
 
-use ::rnx::column::{BitSlice, Chunk, ColumnSlice, ColumnType, ColumnValues, Output};
 use pyo3::exceptions::{
 	PyMemoryError, PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError,
 };
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyTuple};
+use rnx_core::column::{BitSlice, Chunk, ColumnSlice, ColumnType, ColumnValues, Output};
 
 const ARROW_FLAG_NULLABLE: i64 = 2;
 
@@ -287,6 +288,137 @@ fn parse_schema_type(schema: &ArrowSchema) -> PyResult<ColumnType> {
 	}
 }
 
+/// Validated, sliceable bit-packed view over an immutable Arrow bitmap.
+///
+/// Mirrors `rnx::column::BitSlice` while keeping `bytes`, `offset`, and `len`
+/// accessible so multi-core morsel execution can zero-copy sub-slice arbitrary
+/// row ranges without copying bitmaps or modifying `rnx`.
+#[derive(Clone, Copy, Debug)]
+pub struct BorrowedBitSlice<'a> {
+	pub bytes: &'a [u8],
+	pub offset: usize,
+	pub len: usize,
+}
+
+impl<'a> BorrowedBitSlice<'a> {
+	pub const fn empty() -> Self {
+		Self {
+			bytes: &[],
+			offset: 0,
+			len: 0,
+		}
+	}
+
+	pub fn to_rnx(self) -> BitSlice<'a> {
+		BitSlice::new(self.bytes, self.offset, self.len).expect("validated BorrowedBitSlice")
+	}
+
+	pub fn subslice(self, start: usize, len: usize) -> Self {
+		assert!(
+			start.checked_add(len).is_some_and(|end| end <= self.len),
+			"BorrowedBitSlice::subslice out of bounds"
+		);
+		if len == 0 {
+			return Self::empty();
+		}
+		let total_offset = self.offset + start;
+		let byte_start = total_offset / 8;
+		let bit_offset = total_offset % 8;
+		let byte_len = (bit_offset + len).div_ceil(8);
+		Self {
+			bytes: &self.bytes[byte_start..byte_start + byte_len],
+			offset: bit_offset,
+			len,
+		}
+	}
+}
+
+/// Validated, sliceable typed values view over an immutable column chunk.
+#[derive(Clone, Copy)]
+pub enum BorrowedValues<'a> {
+	I8(&'a [i8]),
+	I16(&'a [i16]),
+	I32(&'a [i32]),
+	U8(&'a [u8]),
+	U16(&'a [u16]),
+	U32(&'a [u32]),
+	I64(&'a [i64]),
+	F64(&'a [f64]),
+	Bool(BorrowedBitSlice<'a>),
+}
+
+impl<'a> BorrowedValues<'a> {
+	pub fn len(&self) -> usize {
+		match self {
+			Self::I8(s) => s.len(),
+			Self::I16(s) => s.len(),
+			Self::I32(s) => s.len(),
+			Self::U8(s) => s.len(),
+			Self::U16(s) => s.len(),
+			Self::U32(s) => s.len(),
+			Self::I64(s) => s.len(),
+			Self::F64(s) => s.len(),
+			Self::Bool(b) => b.len,
+		}
+	}
+
+	pub fn to_rnx(self) -> ColumnSlice<'a> {
+		match self {
+			Self::I8(s) => ColumnSlice::I8(s),
+			Self::I16(s) => ColumnSlice::I16(s),
+			Self::I32(s) => ColumnSlice::I32(s),
+			Self::U8(s) => ColumnSlice::U8(s),
+			Self::U16(s) => ColumnSlice::U16(s),
+			Self::U32(s) => ColumnSlice::U32(s),
+			Self::I64(s) => ColumnSlice::I64(s),
+			Self::F64(s) => ColumnSlice::F64(s),
+			Self::Bool(b) => ColumnSlice::Bool(b.to_rnx()),
+		}
+	}
+
+	pub fn subslice(self, start: usize, len: usize) -> ColumnSlice<'a> {
+		let end = start + len;
+		match self {
+			Self::I8(s) => ColumnSlice::I8(&s[start..end]),
+			Self::I16(s) => ColumnSlice::I16(&s[start..end]),
+			Self::I32(s) => ColumnSlice::I32(&s[start..end]),
+			Self::U8(s) => ColumnSlice::U8(&s[start..end]),
+			Self::U16(s) => ColumnSlice::U16(&s[start..end]),
+			Self::U32(s) => ColumnSlice::U32(&s[start..end]),
+			Self::I64(s) => ColumnSlice::I64(&s[start..end]),
+			Self::F64(s) => ColumnSlice::F64(&s[start..end]),
+			Self::Bool(b) => ColumnSlice::Bool(b.subslice(start, len).to_rnx()),
+		}
+	}
+}
+
+/// Validated, sliceable immutable column chunk.
+#[derive(Clone, Copy)]
+pub struct BorrowedChunk<'a> {
+	pub values: BorrowedValues<'a>,
+	pub validity: Option<BorrowedBitSlice<'a>>,
+}
+
+impl<'a> BorrowedChunk<'a> {
+	pub fn len(&self) -> usize {
+		self.values.len()
+	}
+
+	pub fn to_rnx(self) -> Chunk<'a> {
+		Chunk {
+			values: self.values.to_rnx(),
+			validity: self.validity.map(BorrowedBitSlice::to_rnx),
+		}
+	}
+
+	pub fn subslice(self, start: usize, len: usize) -> Chunk<'a> {
+		Chunk {
+			values: self.values.subslice(start, len),
+			validity: self.validity.map(|v| v.subslice(start, len).to_rnx()),
+		}
+	}
+}
+
 /// Imported column owner (Arrow C Data/Stream or dense 1-D Python buffer)
 /// held alive in the GIL-held outer scope across `Kernel::map`.
 pub enum ImportedColumn {
@@ -299,17 +431,27 @@ pub enum ImportedColumn {
 }
 
 impl ImportedColumn {
-	/// Borrow all chunks as `rnx::column::Chunk<'_>` slices without copying.
-	pub fn as_chunks(&self) -> PyResult<Vec<Chunk<'_>>> {
+	/// Borrow all chunks as sliceable `BorrowedChunk<'_>` views without copying.
+	pub fn as_borrowed_chunks(&self) -> PyResult<Vec<BorrowedChunk<'_>>> {
 		match self {
 			Self::Arrow { arrays, ty, .. } => {
-				let mut out = Vec::with_capacity(arrays.len());
+				let mut out = Vec::new();
+				out.try_reserve_exact(arrays.len()).map_err(|_| {
+					PyMemoryError::new_err("failed to allocate borrowed chunk descriptors")
+				})?;
 				for owned in arrays {
 					out.push(validate_and_borrow(&owned.raw, *ty)?);
 				}
 				Ok(out)
 			}
-			Self::Buffer(buf) => Ok(vec![buf.as_chunk()?]),
+			Self::Buffer(buf) => {
+				let mut out = Vec::new();
+				out.try_reserve_exact(1).map_err(|_| {
+					PyMemoryError::new_err("failed to allocate borrowed chunk descriptor")
+				})?;
+				out.push(buf.as_borrowed_chunk()?);
+				Ok(out)
+			}
 		}
 	}
 
@@ -322,7 +464,15 @@ impl ImportedColumn {
 	}
 }
 
-pub(crate) fn borrow_typed_slice<'a, T>(
+/// Borrow an immutable typed slice `[offset .. offset + length)` from an FFI buffer.
+///
+/// # Safety
+/// When `length > 0`:
+/// - `base` must point to a live, single allocated object containing at least
+///   `(offset + length) * size_of::<T>()` initialized bytes valid for reads of `T`.
+/// - The memory must remain immutable and live for the entire returned lifetime `'a`
+///   (callers must tie `'a` to the RAII owner keeping the FFI buffer alive).
+pub(crate) unsafe fn borrow_typed_slice<'a, T>(
 	base: *const c_void,
 	offset: usize,
 	length: usize,
@@ -349,6 +499,7 @@ pub(crate) fn borrow_typed_slice<'a, T>(
 			"ArrowArray byte extent exceeds isize::MAX",
 		));
 	}
+	// SAFETY: `end_bytes <= isize::MAX` and caller guarantees `base` spans at least `end_bytes`.
 	let ptr = unsafe { (base as *const u8).add(byte_offset) };
 	let align = align_of::<T>();
 	if !(ptr as usize).is_multiple_of(align) {
@@ -356,17 +507,27 @@ pub(crate) fn borrow_typed_slice<'a, T>(
 			"unaligned Arrow {label} value buffer (ptr={ptr:p}, required alignment={align}); rnx rejects unaligned buffers rather than copying"
 		)));
 	}
+	// SAFETY: `ptr` is non-null, properly aligned for `T`, and valid/immutable for `length`
+	// elements of `T` over `'a` per caller contract.
 	Ok(unsafe { std::slice::from_raw_parts(ptr as *const T, length) })
 }
 
-fn borrow_bit_slice<'a>(
+/// Borrow an immutable Arrow bit-packed bitmap `[offset .. offset + length)`.
+///
+/// # Safety
+/// When `length > 0`:
+/// - `base` must point to a live, single allocated object containing at least
+///   `ceil((offset + length) / 8)` initialized bytes.
+/// - The memory must remain immutable and live for the entire returned lifetime `'a`
+///   (callers must tie `'a` to the RAII `OwnedArray` keeping the buffer alive).
+unsafe fn borrow_bit_slice<'a>(
 	base: *const c_void,
 	offset: usize,
 	length: usize,
 	label: &str,
-) -> PyResult<BitSlice<'a>> {
+) -> PyResult<BorrowedBitSlice<'a>> {
 	if length == 0 {
-		return Ok(BitSlice::new(&[], 0, 0).expect("empty bit slice"));
+		return Ok(BorrowedBitSlice::empty());
 	}
 	if base.is_null() {
 		return Err(PyValueError::new_err(format!(
@@ -387,13 +548,59 @@ fn borrow_bit_slice<'a>(
 	let slice_bytes = byte_len
 		.checked_sub(byte_offset)
 		.ok_or_else(|| PyValueError::new_err("ArrowArray bit offset underflow"))?;
+	// SAFETY: `byte_offset <= byte_len <= isize::MAX` and caller guarantees `base` spans `byte_len`.
 	let ptr = unsafe { (base as *const u8).add(byte_offset) };
+	// SAFETY: `ptr` is non-null and valid/immutable for `slice_bytes` over `'a` per caller contract.
 	let bytes = unsafe { std::slice::from_raw_parts(ptr, slice_bytes) };
-	BitSlice::new(bytes, bit_offset, length)
-		.map_err(|_| PyValueError::new_err(format!("invalid Arrow {label} BitSlice")))
+	let _ = BitSlice::new(bytes, bit_offset, length)
+		.map_err(|_| PyValueError::new_err(format!("invalid Arrow {label} BitSlice")))?;
+	Ok(BorrowedBitSlice {
+		bytes,
+		offset: bit_offset,
+		len: length,
+	})
 }
 
-fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<Chunk<'a>> {
+/// Fallibly allocate a zero-initialized `Vec<T>` backed by `alloc_zeroed` (`calloc`).
+///
+/// Returns `Err` instead of aborting on layout overflow or allocation failure,
+/// while letting the OS hand out demand-paged zero pages so worker threads fault
+/// disjoint morsels in parallel without a single-threaded `memset`.
+///
+/// # Safety
+/// All-zero bytes must be a valid bit pattern for `T`, and `size_of::<T>() > 0`.
+unsafe fn try_alloc_zeroed_pod<T>(len: usize, label: &'static str) -> Result<Vec<T>, &'static str> {
+	if len == 0 {
+		return Ok(Vec::new());
+	}
+	let layout = Layout::array::<T>(len).map_err(|_| label)?;
+	// SAFETY: `len > 0` and `size_of::<T>() > 0`, so `layout.size() > 0`.
+	let ptr = unsafe { alloc_zeroed(layout) };
+	if ptr.is_null() {
+		return Err(label);
+	}
+	// SAFETY: `ptr` was allocated with the global allocator using `Layout::array::<T>(len)`,
+	// all `len` elements are zero-initialized (valid for `T`), and `Vec` will free with the
+	// matching layout.
+	Ok(unsafe { Vec::from_raw_parts(ptr as *mut T, len, len) })
+}
+
+pub(crate) fn try_alloc_zeroed_i64(len: usize) -> Result<Vec<i64>, &'static str> {
+	// SAFETY: all-zero bytes represent `0i64` and `size_of::<i64>() == 8 > 0`.
+	unsafe { try_alloc_zeroed_pod(len, "failed to allocate i64 output buffer") }
+}
+
+pub(crate) fn try_alloc_zeroed_f64(len: usize) -> Result<Vec<f64>, &'static str> {
+	// SAFETY: all-zero bytes represent `+0.0f64` and `size_of::<f64>() == 8 > 0`.
+	unsafe { try_alloc_zeroed_pod(len, "failed to allocate f64 output buffer") }
+}
+
+pub(crate) fn try_alloc_zeroed_u8(len: usize) -> Result<Vec<u8>, &'static str> {
+	// SAFETY: all-zero bytes represent `0u8` and `size_of::<u8>() == 1 > 0`.
+	unsafe { try_alloc_zeroed_pod(len, "failed to allocate byte output buffer") }
+}
+
+fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<BorrowedChunk<'a>> {
 	if array.n_children != 0 {
 		return Err(PyTypeError::new_err(
 			"unsupported ArrowArray: child arrays are not supported for primitive columns",
@@ -441,6 +648,9 @@ fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<Ch
 	let validity_ptr = buffers[0];
 	let values_ptr = buffers[1];
 
+	// SAFETY: Returned borrows are tied to `array: &'a ArrowArray`, which stays owned and
+	// unreleased in `ImportedColumn` for `'a`. Under the Arrow C Data Interface contract,
+	// exported buffers are initialized, readable, and immutable until `release` runs.
 	let validity = if length == 0 {
 		None
 	} else if validity_ptr.is_null() {
@@ -452,40 +662,40 @@ fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<Ch
 		}
 		None
 	} else {
-		Some(borrow_bit_slice(validity_ptr, offset, length, "validity")?)
+		Some(unsafe { borrow_bit_slice(validity_ptr, offset, length, "validity") }?)
 	};
 
 	let values = match ty {
-		ColumnType::I8 => {
-			ColumnSlice::I8(borrow_typed_slice::<i8>(values_ptr, offset, length, "i8")?)
-		}
-		ColumnType::I16 => ColumnSlice::I16(borrow_typed_slice::<i16>(
-			values_ptr, offset, length, "i16",
-		)?),
-		ColumnType::I32 => ColumnSlice::I32(borrow_typed_slice::<i32>(
-			values_ptr, offset, length, "i32",
-		)?),
-		ColumnType::U8 => {
-			ColumnSlice::U8(borrow_typed_slice::<u8>(values_ptr, offset, length, "u8")?)
-		}
-		ColumnType::U16 => ColumnSlice::U16(borrow_typed_slice::<u16>(
-			values_ptr, offset, length, "u16",
-		)?),
-		ColumnType::U32 => ColumnSlice::U32(borrow_typed_slice::<u32>(
-			values_ptr, offset, length, "u32",
-		)?),
-		ColumnType::I64 => ColumnSlice::I64(borrow_typed_slice::<i64>(
-			values_ptr, offset, length, "i64",
-		)?),
-		ColumnType::F64 => ColumnSlice::F64(borrow_typed_slice::<f64>(
-			values_ptr, offset, length, "f64",
-		)?),
+		ColumnType::I8 => BorrowedValues::I8(unsafe {
+			borrow_typed_slice::<i8>(values_ptr, offset, length, "i8")
+		}?),
+		ColumnType::I16 => BorrowedValues::I16(unsafe {
+			borrow_typed_slice::<i16>(values_ptr, offset, length, "i16")
+		}?),
+		ColumnType::I32 => BorrowedValues::I32(unsafe {
+			borrow_typed_slice::<i32>(values_ptr, offset, length, "i32")
+		}?),
+		ColumnType::U8 => BorrowedValues::U8(unsafe {
+			borrow_typed_slice::<u8>(values_ptr, offset, length, "u8")
+		}?),
+		ColumnType::U16 => BorrowedValues::U16(unsafe {
+			borrow_typed_slice::<u16>(values_ptr, offset, length, "u16")
+		}?),
+		ColumnType::U32 => BorrowedValues::U32(unsafe {
+			borrow_typed_slice::<u32>(values_ptr, offset, length, "u32")
+		}?),
+		ColumnType::I64 => BorrowedValues::I64(unsafe {
+			borrow_typed_slice::<i64>(values_ptr, offset, length, "i64")
+		}?),
+		ColumnType::F64 => BorrowedValues::F64(unsafe {
+			borrow_typed_slice::<f64>(values_ptr, offset, length, "f64")
+		}?),
 		ColumnType::Bool => {
-			ColumnSlice::Bool(borrow_bit_slice(values_ptr, offset, length, "bool")?)
+			BorrowedValues::Bool(unsafe { borrow_bit_slice(values_ptr, offset, length, "bool") }?)
 		}
 	};
 
-	Ok(Chunk { values, validity })
+	Ok(BorrowedChunk { values, validity })
 }
 
 /// Import a column via `__arrow_c_array__`, `__arrow_c_stream__` (0..N primitive chunks),
@@ -527,13 +737,24 @@ pub fn import_column(
 				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
 			)));
 		}
-		let arrays = vec![array];
-		let desc_bytes = arrays
+		let chunk_desc = size_of::<BorrowedChunk<'_>>().saturating_add(size_of::<usize>());
+		let needed_bytes = size_of::<OwnedArray>().saturating_add(chunk_desc);
+		if needed_bytes > *remaining_descriptor_bytes {
+			return Err(PyMemoryError::new_err(
+				"column descriptor metadata exceeds kernel byte budget during import",
+			));
+		}
+		let mut arrays = Vec::new();
+		arrays
+			.try_reserve_exact(1)
+			.map_err(|_| PyMemoryError::new_err("failed to allocate column descriptor storage"))?;
+		arrays.push(array);
+		let actual_desc = arrays
 			.capacity()
 			.saturating_mul(size_of::<OwnedArray>())
-			.saturating_add(size_of::<Chunk<'_>>());
+			.saturating_add(chunk_desc);
 		*remaining_descriptor_bytes = remaining_descriptor_bytes
-			.checked_sub(desc_bytes)
+			.checked_sub(actual_desc)
 			.ok_or_else(|| {
 				PyMemoryError::new_err(
 					"column descriptor metadata exceeds kernel byte budget during import",
@@ -544,7 +765,7 @@ pub fn import_column(
 			arrays,
 			ty: actual,
 		};
-		let _ = imported.as_chunks()?;
+		let _ = imported.as_borrowed_chunks()?;
 		return Ok(imported);
 	}
 
@@ -565,26 +786,42 @@ pub fn import_column(
 				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
 			)));
 		}
-		let mut arrays = Vec::new();
+		let chunk_desc = size_of::<BorrowedChunk<'_>>().saturating_add(size_of::<usize>());
+		let per_chunk_min = size_of::<OwnedArray>().saturating_add(chunk_desc);
+		let max_chunks = *remaining_descriptor_bytes / per_chunk_min;
+		let mut arrays: Vec<OwnedArray> = Vec::new();
 		while let Some(array) = stream.get_next()? {
-			// Push before validating so RAII releases this chunk too on validation or budget error.
-			arrays.push(array);
-			let desc_bytes = arrays
-				.capacity()
-				.saturating_mul(size_of::<OwnedArray>())
-				.saturating_add(arrays.len().saturating_mul(size_of::<Chunk<'_>>()));
-			if desc_bytes > *remaining_descriptor_bytes {
+			let next_len = arrays.len().saturating_add(1);
+			// Enforce descriptor budget BEFORE growing `arrays` so capacity never exceeds
+			// `*remaining_descriptor_bytes`; `array`'s RAII Drop releases it on early error.
+			if next_len > max_chunks {
 				return Err(PyMemoryError::new_err(
 					"Arrow stream descriptor metadata exceeds kernel byte budget during import",
 				));
 			}
-			let last = arrays.last().expect("just pushed");
-			let _ = validate_and_borrow(&last.raw, actual)?;
+			if arrays.len() == arrays.capacity() {
+				let want_cap = arrays.capacity().saturating_mul(2).max(4).min(max_chunks);
+				let add = want_cap.saturating_sub(arrays.len());
+				arrays.try_reserve_exact(add).map_err(|_| {
+					PyMemoryError::new_err("failed to allocate Arrow stream descriptor storage")
+				})?;
+			}
+			let projected_desc = arrays
+				.capacity()
+				.saturating_mul(size_of::<OwnedArray>())
+				.saturating_add(next_len.saturating_mul(chunk_desc));
+			if projected_desc > *remaining_descriptor_bytes {
+				return Err(PyMemoryError::new_err(
+					"Arrow stream descriptor metadata exceeds kernel byte budget during import",
+				));
+			}
+			let _ = validate_and_borrow(&array.raw, actual)?;
+			arrays.push(array);
 		}
 		let final_desc = arrays
 			.capacity()
 			.saturating_mul(size_of::<OwnedArray>())
-			.saturating_add(arrays.len().saturating_mul(size_of::<Chunk<'_>>()));
+			.saturating_add(arrays.len().saturating_mul(chunk_desc));
 		*remaining_descriptor_bytes = remaining_descriptor_bytes.saturating_sub(final_desc);
 		return Ok(ImportedColumn::Arrow {
 			_schema: schema,
@@ -593,16 +830,16 @@ pub fn import_column(
 		});
 	}
 
+	let chunk_desc = size_of::<BorrowedChunk<'_>>().saturating_add(size_of::<usize>());
+	let buf_desc_bytes =
+		crate::buffer::OwnedBuffer::heap_metadata_bytes().saturating_add(chunk_desc);
+	if buf_desc_bytes > *remaining_descriptor_bytes {
+		return Err(PyMemoryError::new_err(
+			"buffer descriptor metadata exceeds kernel byte budget during import",
+		));
+	}
 	if let Some(buf) = crate::buffer::import_buffer(obj, expected)? {
-		let desc_bytes = crate::buffer::OwnedBuffer::heap_metadata_bytes()
-			.saturating_add(size_of::<Chunk<'_>>());
-		*remaining_descriptor_bytes = remaining_descriptor_bytes
-			.checked_sub(desc_bytes)
-			.ok_or_else(|| {
-				PyMemoryError::new_err(
-					"buffer descriptor metadata exceeds kernel byte budget during import",
-				)
-			})?;
+		*remaining_descriptor_bytes = remaining_descriptor_bytes.saturating_sub(buf_desc_bytes);
 		return Ok(ImportedColumn::Buffer(buf));
 	}
 
@@ -695,16 +932,25 @@ pub struct PyColumn {
 
 impl PyColumn {
 	pub fn from_output(ty: ColumnType, output: Output) -> Self {
-		let null_count = match &output.validity {
-			Some(bits) if output.len > 0 => count_nulls(bits, output.len),
+		Self::from_parts(ty, output.values, output.validity, output.len)
+	}
+
+	pub fn from_parts(
+		ty: ColumnType,
+		values: ColumnValues,
+		validity: Option<Vec<u8>>,
+		len: usize,
+	) -> Self {
+		let null_count = match &validity {
+			Some(bits) if len > 0 => count_nulls(bits, len),
 			_ => 0,
 		};
 		Self {
 			inner: Arc::new(ExportedColumn {
 				ty,
-				values: output.values,
-				validity: output.validity,
-				len: output.len,
+				values,
+				validity,
+				len,
 				null_count,
 			}),
 		}
@@ -887,5 +1133,28 @@ mod tests {
 		unsafe { release(&mut arr) };
 		assert!(arr.release.is_none());
 		assert_eq!(Arc::strong_count(&owner), 1);
+	}
+
+	#[test]
+	fn try_alloc_zeroed_handles_empty_valid_and_overflow() {
+		assert!(try_alloc_zeroed_i64(0).unwrap().is_empty());
+		assert!(try_alloc_zeroed_f64(0).unwrap().is_empty());
+		assert!(try_alloc_zeroed_u8(0).unwrap().is_empty());
+
+		let vi = try_alloc_zeroed_i64(16).unwrap();
+		assert_eq!(vi.len(), 16);
+		assert!(vi.iter().all(|&x| x == 0));
+
+		let vf = try_alloc_zeroed_f64(16).unwrap();
+		assert_eq!(vf.len(), 16);
+		assert!(vf.iter().all(|&x| x.to_bits() == 0));
+
+		let vb = try_alloc_zeroed_u8(16).unwrap();
+		assert_eq!(vb.len(), 16);
+		assert!(vb.iter().all(|&x| x == 0));
+
+		assert!(try_alloc_zeroed_i64(usize::MAX).is_err());
+		assert!(try_alloc_zeroed_f64(usize::MAX).is_err());
+		assert!(try_alloc_zeroed_u8(usize::MAX).is_err());
 	}
 }

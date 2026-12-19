@@ -10,13 +10,13 @@ use std::ffi::{CStr, c_int};
 use std::mem::size_of;
 use std::pin::Pin;
 
-use ::rnx::column::{Chunk, ColumnSlice, ColumnType};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use rnx_core::column::{Chunk, ColumnType};
 
-use crate::arrow_c::borrow_typed_slice;
+use crate::arrow_c::{BorrowedChunk, BorrowedValues, borrow_typed_slice};
 
 const MAX_OWNER_CHAIN_NODES: usize = 32;
 
@@ -69,25 +69,49 @@ impl OwnedBuffer {
 		size_of::<ffi::Py_buffer>()
 	}
 
-	/// Borrow the dense 1-D buffer as an `rnx::column::Chunk<'_>` without copying.
-	pub fn as_chunk(&self) -> PyResult<Chunk<'_>> {
+	/// Borrow the dense 1-D buffer as a sliceable `BorrowedChunk<'a>` tied to `&'a self`.
+	pub fn as_borrowed_chunk<'a>(&'a self) -> PyResult<BorrowedChunk<'a>> {
 		let ptr = self.buf.as_ref().buf as *const std::ffi::c_void;
 		let len = self.len;
+		// SAFETY: Returned borrows are tied to `&'a self`, whose `PinnedBuffer` keeps the
+		// verified read-only 1-D C-contiguous buffer exported and unreleased for `'a` under
+		// the documented immutable-exporter contract.
 		let values = match self.ty {
-			ColumnType::I8 => ColumnSlice::I8(borrow_typed_slice::<i8>(ptr, 0, len, "i8")?),
-			ColumnType::I16 => ColumnSlice::I16(borrow_typed_slice::<i16>(ptr, 0, len, "i16")?),
-			ColumnType::I32 => ColumnSlice::I32(borrow_typed_slice::<i32>(ptr, 0, len, "i32")?),
-			ColumnType::U8 => ColumnSlice::U8(borrow_typed_slice::<u8>(ptr, 0, len, "u8")?),
-			ColumnType::U16 => ColumnSlice::U16(borrow_typed_slice::<u16>(ptr, 0, len, "u16")?),
-			ColumnType::U32 => ColumnSlice::U32(borrow_typed_slice::<u32>(ptr, 0, len, "u32")?),
-			ColumnType::I64 => ColumnSlice::I64(borrow_typed_slice::<i64>(ptr, 0, len, "i64")?),
-			ColumnType::F64 => ColumnSlice::F64(borrow_typed_slice::<f64>(ptr, 0, len, "f64")?),
+			ColumnType::I8 => {
+				BorrowedValues::I8(unsafe { borrow_typed_slice::<i8>(ptr, 0, len, "i8") }?)
+			}
+			ColumnType::I16 => {
+				BorrowedValues::I16(unsafe { borrow_typed_slice::<i16>(ptr, 0, len, "i16") }?)
+			}
+			ColumnType::I32 => {
+				BorrowedValues::I32(unsafe { borrow_typed_slice::<i32>(ptr, 0, len, "i32") }?)
+			}
+			ColumnType::U8 => {
+				BorrowedValues::U8(unsafe { borrow_typed_slice::<u8>(ptr, 0, len, "u8") }?)
+			}
+			ColumnType::U16 => {
+				BorrowedValues::U16(unsafe { borrow_typed_slice::<u16>(ptr, 0, len, "u16") }?)
+			}
+			ColumnType::U32 => {
+				BorrowedValues::U32(unsafe { borrow_typed_slice::<u32>(ptr, 0, len, "u32") }?)
+			}
+			ColumnType::I64 => {
+				BorrowedValues::I64(unsafe { borrow_typed_slice::<i64>(ptr, 0, len, "i64") }?)
+			}
+			ColumnType::F64 => {
+				BorrowedValues::F64(unsafe { borrow_typed_slice::<f64>(ptr, 0, len, "f64") }?)
+			}
 			ColumnType::Bool => unreachable!("bool rejected in parse_pep3118_format"),
 		};
-		Ok(Chunk {
+		Ok(BorrowedChunk {
 			values,
 			validity: None,
 		})
+	}
+
+	/// Borrow the dense 1-D buffer as an `rnx::column::Chunk<'_>` without copying.
+	pub fn as_chunk(&self) -> PyResult<Chunk<'_>> {
+		Ok(self.as_borrowed_chunk()?.to_rnx())
 	}
 }
 
@@ -504,7 +528,10 @@ mod tests {
 		assert_eq!(unsafe { *v_after.shape }, 4);
 		assert_eq!(unsafe { *v_after.strides }, 1);
 		let chunk = owned.as_chunk().unwrap();
-		assert!(matches!(chunk.values, ColumnSlice::U8(&[10, 20, 30, 40])));
+		assert!(matches!(
+			chunk.values,
+			rnx_core::column::ColumnSlice::U8(&[10, 20, 30, 40])
+		));
 		// Free the pinned Box directly without calling CPython PyBuffer_Release
 		// (no initialized interpreter in pure Rust unit tests).
 		let mut owned = std::mem::ManuallyDrop::new(owned);
