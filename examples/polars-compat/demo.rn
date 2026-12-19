@@ -1,0 +1,371 @@
+//! Polars column-kernel compatibility demo (rnx 92afb7f7).
+//!
+//! Builds an 8-row Polars DataFrame covering all nine supported column input
+//! dtypes (i8, i16, i32, u8, u16, u32, i64, f64, bool) with nulls, non-zero
+//! slice offsets, and multi-chunk columns; maps prepared Rune column kernels
+//! over those Series; checks every result against Polars expressions and/or
+//! i64 twins; and prints explain() and last_path() for each kernel.
+
+fn check_series(label, actual, expected) {
+	assert!(
+		actual.equals_missing(expected),
+		"{}: mismatch between kernel output and reference", label
+	);
+}
+
+fn report(name, kernel, detail) {
+	println!("--- {name} ---");
+	println!("  explain:   {}", kernel.explain());
+	println!("  last_path: {}", kernel.last_path());
+	println!("  checked:   {detail}");
+}
+
+pub fn main(_args) {
+	println!("Polars version: {}", polars::version());
+
+	// 1. Build a DataFrame with all nine supported column types, including:
+	//    - nulls across every dtype,
+	//    - signed and unsigned endpoints (to prove sign- vs zero-extension to i64),
+	//    - sliced offsets on u16 (offset 2), f64 (offset 1) and bool (offset 3),
+	//    - multi-chunk columns on i32 (3 chunks) and i64 (2 chunks).
+	let c_i8 = polars::Int8Chunked::from_iter_options(
+		"c_i8",
+		[Some(-128), None, Some(-1), Some(0), Some(1), Some(42), Some(127), None],
+	)?
+	.cast(polars::DataType::Int8())?;
+
+	let c_i16 = polars::Int16Chunked::from_iter_options(
+		"c_i16",
+		[Some(-32768), Some(-100), None, Some(0), Some(256), Some(32767), Some(-1), Some(7)],
+	)?
+	.cast(polars::DataType::Int16())?;
+
+	let c_i32 = polars::Int32Chunked::from_iter_options(
+		"c_i32",
+		[Some(-2147483648), Some(-5), Some(12)],
+	)?
+	.cast(polars::DataType::Int32())?;
+	let c_i32_chunk2 = polars::Int32Chunked::from_iter_options(
+		"c_i32",
+		[None, Some(23), Some(10)],
+	)?
+	.cast(polars::DataType::Int32())?;
+	let c_i32_chunk3 = polars::Int32Chunked::from_iter_options(
+		"c_i32",
+		[Some(100), Some(2147483647)],
+	)?
+	.cast(polars::DataType::Int32())?;
+	c_i32.append(c_i32_chunk2)?;
+	c_i32.append(c_i32_chunk3)?;
+
+	let c_u8 = polars::UInt8Chunked::from_iter_options(
+		"c_u8",
+		[Some(0), Some(1), Some(127), Some(128), Some(200), Some(255), None, Some(5)],
+	)?
+	.cast(polars::DataType::UInt8())?;
+
+	// Sliced u16 column: non-zero Arrow buffer offset (2) with an embedded null.
+	let c_u16_backing = polars::UInt16Chunked::from_iter_options(
+		"c_u16",
+		[
+			Some(999),
+			Some(999),
+			Some(0),
+			Some(1),
+			Some(32767),
+			None,
+			Some(32768),
+			Some(65535),
+			Some(10),
+			Some(20),
+			Some(999),
+		],
+	)?
+	.cast(polars::DataType::UInt16())?;
+	let c_u16 = c_u16_backing.slice(2, 8)?;
+
+	let c_u32 = polars::IdxCa::from_iter_options(
+		"c_u32",
+		[
+			Some(0),
+			Some(1),
+			Some(2147483647),
+			Some(2147483648),
+			Some(4294967295),
+			None,
+			Some(42),
+			Some(7),
+		],
+	)?
+	.cast(polars::DataType::UInt32())?;
+
+	// Multi-chunk i64 column (2 chunks).
+	let c_i64 = polars::Int64Chunked::from_iter_options(
+		"c_i64",
+		[Some(-1000000), Some(0), None, Some(42)],
+	)?
+	.cast(polars::DataType::Int64())?;
+	let c_i64_chunk2 = polars::Int64Chunked::from_iter_options(
+		"c_i64",
+		[Some(1000000), Some(-7), Some(99), Some(500)],
+	)?
+	.cast(polars::DataType::Int64())?;
+	c_i64.append(c_i64_chunk2)?;
+
+	// Sliced f64 column: non-zero offset (1) with a null.
+	let c_f64_backing = polars::Float64Chunked::from_iter_options(
+		"c_f64",
+		[
+			Some(99.0),
+			Some(0.05),
+			Some(0.08),
+			Some(0.07),
+			Some(0.06),
+			Some(0.055),
+			None,
+			Some(0.049),
+			Some(0.065),
+			Some(99.0),
+		],
+	)?
+	.cast(polars::DataType::Float64())?;
+	let c_f64 = c_f64_backing.slice(1, 8)?;
+
+	// Sliced bool column: non-zero bit offset (3) on both values and validity bitmaps.
+	let c_bool_backing = polars::BooleanChunked::from_iter_options(
+		"c_bool",
+		[
+			Some(false),
+			Some(true),
+			Some(false),
+			Some(true),
+			Some(false),
+			None,
+			Some(true),
+			Some(true),
+			Some(false),
+			None,
+			Some(false),
+			Some(true),
+		],
+	)?
+	.cast(polars::DataType::Boolean())?;
+	let c_bool = c_bool_backing.slice(3, 8)?;
+
+	let df = polars::DataFrame::new(
+		8,
+		[
+			polars::Column::from_series(c_i8),
+			polars::Column::from_series(c_i16),
+			polars::Column::from_series(c_i32),
+			polars::Column::from_series(c_u8),
+			polars::Column::from_series(c_u16),
+			polars::Column::from_series(c_u32),
+			polars::Column::from_series(c_i64),
+			polars::Column::from_series(c_f64),
+			polars::Column::from_series(c_bool),
+		],
+	)?;
+
+	let s_i8 = df.column("c_i8")?.as_materialized_series();
+	let s_i16 = df.column("c_i16")?.as_materialized_series();
+	let s_i32 = df.column("c_i32")?.as_materialized_series();
+	let s_u8 = df.column("c_u8")?.as_materialized_series();
+	let s_u16 = df.column("c_u16")?.as_materialized_series();
+	let s_u32 = df.column("c_u32")?.as_materialized_series();
+	let s_i64 = df.column("c_i64")?.as_materialized_series();
+	let s_f64 = df.column("c_f64")?.as_materialized_series();
+	let s_bool = df.column("c_bool")?.as_materialized_series();
+
+	assert!(s_i32.n_chunks() == 3);
+	assert!(s_i64.n_chunks() == 2);
+
+	println!(
+		"Input DataFrame: {} rows x {} columns (c_i32 chunks={}, c_i64 chunks={})",
+		df.height()?,
+		df.width(),
+		s_i32.n_chunks(),
+		s_i64.n_chunks()
+	);
+	println!("Schema: {:?}", df.schema());
+	println!("");
+
+	// 2. Narrow i8 + u8 -> i64, checked against its i64 twin.
+	let src_linear = "pub fn map(a, b) { a * 10 + b }";
+	let k_i8_u8 = polars::column_kernel(src_linear, "map", ["i8", "u8"], "i64")?;
+	let k_i8_u8_twin = polars::column_kernel(src_linear, "map", ["i64", "i64"], "i64")?;
+	let out_i8_u8 = k_i8_u8.map([s_i8, s_u8])?;
+	let twin_i8_u8 = k_i8_u8_twin.map([
+		s_i8.cast(polars::DataType::Int64())?,
+		s_u8.cast(polars::DataType::Int64())?,
+	])?;
+	check_series("i8_u8 vs i64 twin", out_i8_u8, twin_i8_u8);
+	report("1. narrow (i8, u8) -> i64", k_i8_u8, "equals_missing i64 twin");
+
+	// 3. Narrow i16 + sliced u16 -> i64, checked against its i64 twin.
+	let src_span = "pub fn map(lo, hi) { hi - lo }";
+	let k_i16_u16 = polars::column_kernel(src_span, "map", ["i16", "u16"], "i64")?;
+	let k_i16_u16_twin = polars::column_kernel(src_span, "map", ["i64", "i64"], "i64")?;
+	let out_i16_u16 = k_i16_u16.map([s_i16, s_u16])?;
+	let twin_i16_u16 = k_i16_u16_twin.map([
+		s_i16.cast(polars::DataType::Int64())?,
+		s_u16.cast(polars::DataType::Int64())?,
+	])?;
+	check_series("i16_u16 vs i64 twin", out_i16_u16, twin_i16_u16);
+	report(
+		"2. narrow (i16, sliced u16) -> i64",
+		k_i16_u16,
+		"equals_missing i64 twin (u16 slice offset=2)",
+	);
+
+	// 4. Multi-chunk i32 + u32 -> i64, checked against both i64 twin and Polars expression.
+	let src_add = "pub fn map(a, b) { a + b }";
+	let k_i32_u32 = polars::column_kernel(src_add, "map", ["i32", "u32"], "i64")?;
+	let k_i32_u32_twin = polars::column_kernel(src_add, "map", ["i64", "i64"], "i64")?;
+	let out_i32_u32 = k_i32_u32.map([s_i32, s_u32])?;
+	let twin_i32_u32 = k_i32_u32_twin.map([
+		s_i32.cast(polars::DataType::Int64())?,
+		s_u32.cast(polars::DataType::Int64())?,
+	])?;
+	let pl_i32_u32 = df
+		.lazy()
+		.select_([(polars::col("c_i32").cast(polars::DataType::Int64())
+			+ polars::col("c_u32").cast(polars::DataType::Int64()))
+		.alias("ref")])?
+		.collect()?
+		.column("ref")?
+		.as_materialized_series();
+	check_series("i32_u32 vs i64 twin", out_i32_u32, twin_i32_u32);
+	check_series("i32_u32 vs Polars expr", out_i32_u32, pl_i32_u32);
+	assert!(s_i32.n_chunks() == 3, "c_i32 must remain 3 chunks without rechunking");
+	report(
+		"3. narrow (multi-chunk i32, u32) -> i64",
+		k_i32_u32,
+		"equals_missing i64 twin and Polars expr; c_i32 chunks unchanged (3)",
+	);
+
+	// 5. Mixed sliced f64 + multi-chunk i32 -> bool predicate (TPC-H Q6 shape),
+	//    checked against both (f64, i64) twin and Polars lazy expression.
+	let src_q6 = "pub fn map(d, q) { (d >= 0.05) & (d <= 0.07) & (q < 24) }";
+	let k_q6 = polars::column_kernel(src_q6, "map", ["f64", "i32"], "bool")?;
+	let k_q6_twin = polars::column_kernel(src_q6, "map", ["f64", "i64"], "bool")?;
+	let out_q6 = k_q6.map([s_f64, s_i32])?;
+	let twin_q6 = k_q6_twin.map([s_f64, s_i32.cast(polars::DataType::Int64())?])?;
+	let pl_q6 = df
+		.lazy()
+		.select_([polars::col("c_f64")
+			.gt_eq(polars::lit(0.05)?)
+			.and(polars::col("c_f64").lt_eq(polars::lit(0.07)?))
+			.and(polars::col("c_i32").cast(polars::DataType::Int64()).lt(polars::lit(24)?))
+			.alias("ref")])?
+		.collect()?
+		.column("ref")?
+		.as_materialized_series();
+	check_series("q6 vs (f64, i64) twin", out_q6, twin_q6);
+	check_series("q6 vs Polars expr", out_q6, pl_q6);
+	report(
+		"4. mixed (sliced f64, multi-chunk i32) -> bool",
+		k_q6,
+		"equals_missing (f64, i64) twin and Polars expr",
+	);
+
+	// 6. Wide multi-chunk i64 -> i64, checked against Polars expression.
+	let k_i64 = polars::column_kernel("pub fn map(x) { x + 100 }", "map", ["i64"], "i64")?;
+	let out_i64 = k_i64.map([s_i64])?;
+	let pl_i64 = df
+		.lazy()
+		.select_([(polars::col("c_i64") + polars::lit(100)?).alias("ref")])?
+		.collect()?
+		.column("ref")?
+		.as_materialized_series();
+	check_series("i64 vs Polars expr", out_i64, pl_i64);
+	assert!(s_i64.n_chunks() == 2, "c_i64 must remain 2 chunks without rechunking");
+	report(
+		"5. wide (multi-chunk i64) -> i64",
+		k_i64,
+		"equals_missing Polars expr; c_i64 chunks unchanged (2)",
+	);
+
+	// 7. Wide sliced f64 -> f64, checked against Polars expression.
+	let k_f64 = polars::column_kernel("pub fn map(x) { x + 1.5 }", "map", ["f64"], "f64")?;
+	let out_f64 = k_f64.map([s_f64])?;
+	let pl_f64 = df
+		.lazy()
+		.select_([(polars::col("c_f64") + polars::lit(1.5)?).alias("ref")])?
+		.collect()?
+		.column("ref")?
+		.as_materialized_series();
+	check_series("f64 vs Polars expr", out_f64, pl_f64);
+	report(
+		"6. wide (sliced f64) -> f64",
+		k_f64,
+		"equals_missing Polars expr (f64 slice offset=1)",
+	);
+
+	// 8. Wide sliced bool -> bool, checked against Polars expression.
+	let k_bool = polars::column_kernel("pub fn map(x) { !x }", "map", ["bool"], "bool")?;
+	let out_bool = k_bool.map([s_bool])?;
+	let pl_bool = df
+		.lazy()
+		.select_([polars::col("c_bool").not_().alias("ref")])?
+		.collect()?
+		.column("ref")?
+		.as_materialized_series();
+	check_series("bool vs Polars expr", out_bool, pl_bool);
+	report(
+		"7. wide (sliced bool) -> bool",
+		k_bool,
+		"equals_missing Polars expr (bool slice offset=3)",
+	);
+
+	// 9. Engine boundary: a branched function falls back to the stock VM on wide i64,
+	//    and is explicitly refused at preparation for a narrow i32 signature.
+	let src_branch = "pub fn map(x) { if x < 0 { -x } else { x } }";
+	let k_branch_i64 = polars::column_kernel(src_branch, "map", ["i64"], "i64")?;
+	let out_branch_i64 = k_branch_i64.map([s_i64])?;
+	let expected_abs = polars::Int64Chunked::from_iter_options(
+		"abs",
+		[
+			Some(1000000),
+			Some(0),
+			None,
+			Some(42),
+			Some(1000000),
+			Some(7),
+			Some(99),
+			Some(500),
+		],
+	)?
+	.cast(polars::DataType::Int64())?;
+	check_series("branched i64 vs expected abs", out_branch_i64, expected_abs);
+	report(
+		"8a. branched wide (i64) -> i64 (stock-vm fallback)",
+		k_branch_i64,
+		"equals_missing expected abs",
+	);
+
+	let narrow_refusal = match polars::column_kernel(src_branch, "map", ["i32"], "i64") {
+		Ok(_) => panic!("narrow branched signature must be refused"),
+		Err(reason) => reason,
+	};
+	println!("--- 8b. branched narrow (i32) -> i64 (refused at prepare) ---");
+	println!("  prepare:   Err({narrow_refusal})");
+	println!("");
+
+	// 10. Show the collected kernel outputs in a Polars DataFrame preview.
+	let results = polars::DataFrame::new(
+		8,
+		[
+			polars::Column::from_series(out_i8_u8.with_name("i8_u8")),
+			polars::Column::from_series(out_i16_u16.with_name("i16_u16")),
+			polars::Column::from_series(out_i32_u32.with_name("i32_u32")),
+			polars::Column::from_series(out_q6.with_name("q6_match")),
+			polars::Column::from_series(out_i64.with_name("i64_plus_100")),
+			polars::Column::from_series(out_f64.with_name("f64_plus_1_5")),
+			polars::Column::from_series(out_bool.with_name("not_bool")),
+			polars::Column::from_series(out_branch_i64.with_name("abs_i64")),
+		],
+	)?;
+	println!("{}", results.preview()?);
+	println!("ALL CHECKS PASSED");
+}

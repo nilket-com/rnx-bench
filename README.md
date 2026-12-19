@@ -91,6 +91,12 @@ On optiplex (i7-12700K, 100 W package limit) at `71a663ae` against Go 1.27.5, ov
 
 [Polynomial](results/optiplex-rnx-vs-go-poly-2026-12-17-71a663ae.md) · [graphic](results/optiplex-rnx-vs-go-poly-2026-12-17-71a663ae.png), from a run whose `results.json` has SHA-256 d829abbe.
 
+## rnx kernels on Polars
+
+At rnx `1f0b911f` with Polars 0.55.2, [`demo.rn`](examples/polars-compat/demo.rn) runs Rune column kernels over all nine supported input types, with nulls, slice offsets and multiple chunks, and checks each answer against its I64 twin or the Polars expression. Narrow integer columns now take the same drivers as I64: on optiplex CPU 4 every timed narrow scan ran at 0.78–1.37 times its I64 twin's time, against 6.5–27 times before ADR 0468.
+
+[Demo and evidence](examples/polars-compat/README.md) · [graphic](results/optiplex-polars-compat-2026-12-18-1f0b911f.png), drawn by `examples/polars-compat/graphic.py` from the published records of ADR 0466 and ADR 0468 and the demo's output.
+
 ## SIMD crumble
 
 Kernel medians in ns per element at 10M elements on Optiplex CPU 4, rnx `a173bbe4`, December 16. Lower is faster. Polars and PyArrow may reuse cached counts. Earlier SIMD crumble reports ran on strix, so a difference from them mixes host and engine changes.
