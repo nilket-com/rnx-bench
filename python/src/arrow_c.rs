@@ -17,7 +17,9 @@ use std::ptr;
 use std::sync::Arc;
 
 use ::rnx::column::{BitSlice, Chunk, ColumnSlice, ColumnType, ColumnValues, Output};
-use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+	PyMemoryError, PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyTuple};
 
@@ -285,41 +287,42 @@ fn parse_schema_type(schema: &ArrowSchema) -> PyResult<ColumnType> {
 	}
 }
 
-/// Owned Arrow input for a single chunk (or an empty 0-chunk stream) held alive across `Kernel::map`.
-pub struct ImportedColumn {
-	_schema: OwnedSchema,
-	array: Option<OwnedArray>,
-	ty: ColumnType,
+/// Imported column owner (Arrow C Data/Stream or dense 1-D Python buffer)
+/// held alive in the GIL-held outer scope across `Kernel::map`.
+pub enum ImportedColumn {
+	Arrow {
+		_schema: OwnedSchema,
+		arrays: Vec<OwnedArray>,
+		ty: ColumnType,
+	},
+	Buffer(crate::buffer::OwnedBuffer),
 }
 
 impl ImportedColumn {
-	/// Borrow as an `rnx::column::Chunk<'_>` without copying.
-	pub fn as_chunk(&self) -> PyResult<Chunk<'_>> {
-		let Some(owned) = &self.array else {
-			return Ok(Chunk {
-				values: empty_slice(self.ty),
-				validity: None,
-			});
-		};
-		validate_and_borrow(&owned.raw, self.ty)
+	/// Borrow all chunks as `rnx::column::Chunk<'_>` slices without copying.
+	pub fn as_chunks(&self) -> PyResult<Vec<Chunk<'_>>> {
+		match self {
+			Self::Arrow { arrays, ty, .. } => {
+				let mut out = Vec::with_capacity(arrays.len());
+				for owned in arrays {
+					out.push(validate_and_borrow(&owned.raw, *ty)?);
+				}
+				Ok(out)
+			}
+			Self::Buffer(buf) => Ok(vec![buf.as_chunk()?]),
+		}
+	}
+
+	/// Extra heap-owned descriptor bytes held by this column owner.
+	pub fn owned_metadata_bytes(&self) -> usize {
+		match self {
+			Self::Arrow { arrays, .. } => arrays.capacity().saturating_mul(size_of::<OwnedArray>()),
+			Self::Buffer(_) => crate::buffer::OwnedBuffer::heap_metadata_bytes(),
+		}
 	}
 }
 
-fn empty_slice(ty: ColumnType) -> ColumnSlice<'static> {
-	match ty {
-		ColumnType::I8 => ColumnSlice::I8(&[]),
-		ColumnType::I16 => ColumnSlice::I16(&[]),
-		ColumnType::I32 => ColumnSlice::I32(&[]),
-		ColumnType::U8 => ColumnSlice::U8(&[]),
-		ColumnType::U16 => ColumnSlice::U16(&[]),
-		ColumnType::U32 => ColumnSlice::U32(&[]),
-		ColumnType::I64 => ColumnSlice::I64(&[]),
-		ColumnType::F64 => ColumnSlice::F64(&[]),
-		ColumnType::Bool => ColumnSlice::Bool(BitSlice::new(&[], 0, 0).expect("empty bit slice")),
-	}
-}
-
-fn borrow_typed_slice<'a, T>(
+pub(crate) fn borrow_typed_slice<'a, T>(
 	base: *const c_void,
 	offset: usize,
 	length: usize,
@@ -485,8 +488,13 @@ fn validate_and_borrow<'a>(array: &'a ArrowArray, ty: ColumnType) -> PyResult<Ch
 	Ok(Chunk { values, validity })
 }
 
-/// Import one Arrow column via `__arrow_c_array__` or a single-chunk `__arrow_c_stream__`.
-pub fn import_column(obj: &Bound<'_, PyAny>, expected: ColumnType) -> PyResult<ImportedColumn> {
+/// Import a column via `__arrow_c_array__`, `__arrow_c_stream__` (0..N primitive chunks),
+/// or the Python buffer protocol, bounding descriptor growth against `remaining_descriptor_bytes`.
+pub fn import_column(
+	obj: &Bound<'_, PyAny>,
+	expected: ColumnType,
+	remaining_descriptor_bytes: &mut usize,
+) -> PyResult<ImportedColumn> {
 	if obj.hasattr("__arrow_c_array__")? {
 		let pair = obj.call_method0("__arrow_c_array__")?;
 		let tuple = pair.downcast::<PyTuple>().map_err(|_| {
@@ -519,12 +527,24 @@ pub fn import_column(obj: &Bound<'_, PyAny>, expected: ColumnType) -> PyResult<I
 				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
 			)));
 		}
-		let imported = ImportedColumn {
+		let arrays = vec![array];
+		let desc_bytes = arrays
+			.capacity()
+			.saturating_mul(size_of::<OwnedArray>())
+			.saturating_add(size_of::<Chunk<'_>>());
+		*remaining_descriptor_bytes = remaining_descriptor_bytes
+			.checked_sub(desc_bytes)
+			.ok_or_else(|| {
+				PyMemoryError::new_err(
+					"column descriptor metadata exceeds kernel byte budget during import",
+				)
+			})?;
+		let imported = ImportedColumn::Arrow {
 			_schema: schema,
-			array: Some(array),
+			arrays,
 			ty: actual,
 		};
-		let _ = imported.as_chunk()?;
+		let _ = imported.as_chunks()?;
 		return Ok(imported);
 	}
 
@@ -545,23 +565,49 @@ pub fn import_column(obj: &Bound<'_, PyAny>, expected: ColumnType) -> PyResult<I
 				"column type mismatch: kernel expects {expected:?}, got {actual:?}"
 			)));
 		}
-		let first = stream.get_next()?;
-		if first.is_some() && stream.get_next()?.is_some() {
-			return Err(PyValueError::new_err(
-				"multi-chunk Arrow streams are not supported in P0 (expected a single-chunk stream)",
-			));
+		let mut arrays = Vec::new();
+		while let Some(array) = stream.get_next()? {
+			// Push before validating so RAII releases this chunk too on validation or budget error.
+			arrays.push(array);
+			let desc_bytes = arrays
+				.capacity()
+				.saturating_mul(size_of::<OwnedArray>())
+				.saturating_add(arrays.len().saturating_mul(size_of::<Chunk<'_>>()));
+			if desc_bytes > *remaining_descriptor_bytes {
+				return Err(PyMemoryError::new_err(
+					"Arrow stream descriptor metadata exceeds kernel byte budget during import",
+				));
+			}
+			let last = arrays.last().expect("just pushed");
+			let _ = validate_and_borrow(&last.raw, actual)?;
 		}
-		let imported = ImportedColumn {
+		let final_desc = arrays
+			.capacity()
+			.saturating_mul(size_of::<OwnedArray>())
+			.saturating_add(arrays.len().saturating_mul(size_of::<Chunk<'_>>()));
+		*remaining_descriptor_bytes = remaining_descriptor_bytes.saturating_sub(final_desc);
+		return Ok(ImportedColumn::Arrow {
 			_schema: schema,
-			array: first,
+			arrays,
 			ty: actual,
-		};
-		let _ = imported.as_chunk()?;
-		return Ok(imported);
+		});
+	}
+
+	if let Some(buf) = crate::buffer::import_buffer(obj, expected)? {
+		let desc_bytes = crate::buffer::OwnedBuffer::heap_metadata_bytes()
+			.saturating_add(size_of::<Chunk<'_>>());
+		*remaining_descriptor_bytes = remaining_descriptor_bytes
+			.checked_sub(desc_bytes)
+			.ok_or_else(|| {
+				PyMemoryError::new_err(
+					"buffer descriptor metadata exceeds kernel byte budget during import",
+				)
+			})?;
+		return Ok(ImportedColumn::Buffer(buf));
 	}
 
 	Err(PyTypeError::new_err(format!(
-		"object of type {} does not implement __arrow_c_array__ or __arrow_c_stream__",
+		"object of type {} does not implement __arrow_c_array__, __arrow_c_stream__, or the Python buffer protocol",
 		obj.get_type()
 			.name()
 			.map(|n| n.to_string())

@@ -532,18 +532,16 @@ def test_unconsumed_exported_capsules_release_cleanly():
 def test_stream_rejections_and_single_release():
 	k = rnx.kernel("pub fn f(x) { x + 1 }", "f", ["i64"], "i64", 16 << 20, 1 << 20)
 
-	# Multi-chunk PyArrow ChunkedArray rejected in P0
+	# Multi-chunk PyArrow ChunkedArray supported in P1
 	ca = pa.chunked_array([pa.array([1, 2], type=pa.int64()), pa.array([3, 4], type=pa.int64())])
-	with pytest.raises(ValueError, match="multi-chunk"):
-		k(ca)
+	assert pa.array(k(ca)).to_pylist() == [2, 3, 4, 5]
 
-	# Multi-chunk Polars Series rejected in P0
+	# Multi-chunk Polars Series supported in P1
 	s1 = pl.Series("x", [1, 2], dtype=pl.Int64)
 	s2 = pl.Series("x", [3, 4], dtype=pl.Int64)
 	s1.append(s2)
 	assert s1.n_chunks() == 2
-	with pytest.raises(ValueError, match="multi-chunk"):
-		k(s1)
+	assert pl.Series(k(s1)).to_list() == [2, 3, 4, 5]
 
 	# RecordBatch / struct rejected
 	rb = pa.record_batch([pa.array([1, 2], type=pa.int64())], names=["x"])
@@ -631,8 +629,7 @@ def test_stream_rejections_and_single_release():
 		def __arrow_c_stream__(self, requested_schema=None):
 			return _PYCAPSULE_NEW(ctypes.byref(st), b"arrow_array_stream", None)
 
-	with pytest.raises(ValueError, match="multi-chunk"):
-		k(_TrackedStream())
+	assert pa.array(k(_TrackedStream())).to_pylist() == [2, 3, 4, 5]
 	assert counts == {"stream": 1, "schema": 1, "chunks": 2}
 	assert live == {"stream": [True], "schema": [True], "chunks": [True, True]}
 
